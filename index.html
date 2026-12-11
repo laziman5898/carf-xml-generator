@@ -229,6 +229,15 @@
   .btn.test-btn:hover { background: #6430d6; }
   .br-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .br-chips:empty { display: none; }
+  .br-notes { margin-top: 12px; }
+  .br-param { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
+  .br-param .input { padding: 7px 10px; font-size: 13px; }
+  .changes { margin-top: 16px; }
+  .changes h4 { margin: 0 0 8px; font-size: 13.5px; }
+  .changes ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 260px; overflow-y: auto; }
+  .changes li { font-size: 13px; background: var(--test-soft); border: 1px solid var(--test-line); border-radius: 8px; padding: 7px 10px; color: var(--ink-2); }
+  .changes li b { font-family: var(--mono); color: var(--test); margin-right: 6px; }
+  .changes li .tag { margin-right: 6px; }
   .br-chip { display: inline-flex; align-items: center; gap: 6px; background: #fff; border: 1px solid var(--test-line); border-radius: 7px; padding: 3px 4px 3px 9px; font-size: 12.5px; }
   .br-chip b { font-family: var(--mono); font-weight: 600; color: var(--test); }
   .br-chip.off { opacity: .5; text-decoration: line-through; }
@@ -405,6 +414,15 @@
               <button type="button" class="btn small test-btn" id="openBr">Choose BR rules</button>
             </div>
             <div class="br-chips" id="brChips"></div>
+            <label class="check test-opt br-notes">
+              <input type="checkbox" id="brComments" checked>
+              <span>
+                <strong>Write notes into the XML as comments</strong>
+                Puts a note next to each changed tag. XML comments start with <code>&lt;!--</code>, and a double dash is on
+                HMRC's threat-scan list, so the file may also fail BR50005. Untick to keep the file clean: the changes are
+                still listed in the Output panel.
+              </span>
+            </label>
           </div>
         </div>
 
@@ -472,6 +490,10 @@
           </div>
           <div class="file-name" id="fileName"></div>
           <dl class="details" id="summary"></dl>
+          <div class="changes hidden" id="changes">
+            <h4 id="changesTitle">Changes made</h4>
+            <ol id="changesList"></ol>
+          </div>
           <div class="alert warn hidden" id="notes">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></svg>
             <span id="notesText"></span>
@@ -682,6 +704,13 @@
   try { selected = new Set(JSON.parse(localStorage.getItem("carf.brs") || "[]").filter((id) => RULE.has(id))); } catch (_) {}
   const saveSelected = () => { try { localStorage.setItem("carf.brs", JSON.stringify([...selected])); } catch (_) {} };
 
+  let brParams = {};
+  try { brParams = JSON.parse(localStorage.getItem("carf.brParams") || "{}") || {}; } catch (_) {}
+  const saveParams = () => { try { localStorage.setItem("carf.brParams", JSON.stringify(brParams)); } catch (_) {} };
+
+  try { $("brComments").checked = localStorage.getItem("carf.brComments") !== "0"; } catch (_) {}
+  $("brComments").addEventListener("change", (e) => { try { localStorage.setItem("carf.brComments", e.target.checked ? "1" : "0"); } catch (_) {} });
+
   const availability = (r) => {
     if (r.needsInfo) return "Needs more info before it can be generated";
     if (!r.modes.includes(mode)) return "Only for: " + r.modes.map((m) => MODE_LABEL[m]).join(", ");
@@ -734,8 +763,17 @@
           '<div class="br-line"><span class="name">' + esc(r.area) + '</span> · <span class="what">' + esc(r.what) + "</span>" +
           '<span class="tags">' + tags.join("") + "</span></div>" +
           '<div class="br-how"><b>How:</b> ' + esc(r.how) + "</div>" +
+          (r.param && on
+            ? '<div class="br-param">' + esc(r.param.label) +
+              '<input class="input" type="text" spellcheck="false" placeholder="' + esc(r.param.placeholder) + '" value="' + esc(brParams[r.id] || "") + '"></div>'
+            : "") +
         "</div>";
       row.querySelector("input").addEventListener("change", (e) => toggleRule(r, e.target.checked));
+      const p = row.querySelector(".br-param input");
+      if (p) {
+        p.addEventListener("click", (e) => e.preventDefault() || e.stopPropagation());
+        p.addEventListener("input", (e) => { brParams[r.id] = e.target.value; saveParams(); });
+      }
       list.appendChild(row);
     }
     if (!list.children.length) list.innerHTML = '<div class="empty"><p>No rules match “' + esc(q) + "”.</p></div>";
@@ -811,6 +849,8 @@
         verify: $("verify").checked,
         padToSize: padActive(),
         brs: activeBRs(),
+        params: brParams,
+        comments: $("brComments").checked,
         lastRef: (() => { try { return localStorage.getItem("carf.lastRef"); } catch (_) { return null; } })(),
         onProgress: (p) => {
           const pct = Math.min(100, Math.round(p * 100));
@@ -837,8 +877,6 @@
     if (lastUrl) URL.revokeObjectURL(lastUrl);
     lastUrl = URL.createObjectURL(r.blob);
 
-    const get = (k) => (r.summary.find(([key]) => key === k) || [])[1];
-
     $("statRecords").textContent = r.records.toLocaleString();
     $("status").textContent = r.testing ? "Generated · test file" : "Generated";
     $("status").classList.toggle("test", !!r.testing);
@@ -846,7 +884,18 @@
     $("notes").classList.toggle("test", !!r.testing);
     const [num, unit] = CARF.formatBytes(r.blob.size).split(" ");
     $("statSize").innerHTML = num + " <small>" + unit + "</small>";
-    $("statType").textContent = get("DocTypeIndic") || "–";
+    $("statType").textContent = r.docType || "–";
+
+    const changes = r.changes || [];
+    const list = $("changesList");
+    list.innerHTML = "";
+    for (const c of changes) {
+      const li = document.createElement("li");
+      li.innerHTML = "<b>" + esc(c.id) + '</b><span class="tag code">' + esc(c.outcome) + "</span>" + esc(c.text);
+      list.appendChild(li);
+    }
+    $("changesTitle").textContent = "Changes made (" + changes.length + ")";
+    $("changes").classList.toggle("hidden", changes.length === 0);
     $("fileName").textContent = r.filename;
 
     const dl = $("summary");

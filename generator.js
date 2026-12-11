@@ -200,7 +200,8 @@
   // Synthetic records (new submissions)
   // ------------------------------------------------------------
 
-  function cryptoUserXml(n6, n10, ref) {
+  // `docBase` is the MessageRefId the DocRefIds are built from.
+  function cryptoUserXml(n6, n10, docBase) {
     return (
       "<carf:CryptoUsers><carf:UserID><carf:Individual>" +
       "<carf:ResCountryCode>GB</carf:ResCountryCode>" +
@@ -214,7 +215,7 @@
       '<carf:Amount currCode="GBP">1000.00</carf:Amount>' +
       "<carf:NumberofUnits>0.025000</carf:NumberofUnits>" +
       "</carf:CryptoFiatOut></carf:RelevantTransactions>" +
-      "<carf:DocSpec><stf:DocTypeIndic>OECD1</stf:DocTypeIndic><stf:DocRefId>" + ref + "-USER" + n6 + "</stf:DocRefId></carf:DocSpec>" +
+      "<carf:DocSpec><stf:DocTypeIndic>OECD1</stf:DocTypeIndic><stf:DocRefId>" + docBase + "-USER" + n6 + "</stf:DocRefId></carf:DocSpec>" +
       "</carf:CryptoUsers>"
     );
   }
@@ -224,7 +225,7 @@
     return parseXmlText(wrapped, "Template").documentElement.firstElementChild;
   }
 
-  function newSkeleton(entity, ref) {
+  function newSkeleton(entity, period, ref, docBase) {
     return (
       '<carf:CARF_OECD xmlns:carf="' + CARF_NS + '" xmlns:stf="' + STF_NS + '" xmlns:xsi="' + XSI_NS + '" version="a" xsi:schemaLocation="urn:oecd:ties:carf:v1 CARFXML_v1.4.xsd">' +
       "<carf:MessageSpec>" +
@@ -234,7 +235,7 @@
       "<carf:MessageType>CARF</carf:MessageType>" +
       "<carf:MessageRefId>" + ref + "</carf:MessageRefId>" +
       "<carf:MessageTypeIndic>CARF701</carf:MessageTypeIndic>" +
-      "<carf:ReportingPeriod>2026-12-31</carf:ReportingPeriod>" +
+      "<carf:ReportingPeriod>" + period + "</carf:ReportingPeriod>" +
       "<carf:Timestamp>" + utcStamp() + "</carf:Timestamp>" +
       "</carf:MessageSpec>" +
       "<carf:CARFBody><carf:RCASP><carf:RCASP_ID><carf:Entity>" +
@@ -244,9 +245,9 @@
       "<carf:Address><carf:CountryCode>GB</carf:CountryCode><carf:AddressFix><carf:City>London</carf:City></carf:AddressFix></carf:Address>" +
       "</carf:Entity></carf:RCASP_ID>" +
       "<carf:Nexus>CARF901</carf:Nexus>" +
-      "<carf:DocSpec><stf:DocTypeIndic>OECD1</stf:DocTypeIndic><stf:DocRefId>" + ref + "-RCASP000001</stf:DocRefId></carf:DocSpec>" +
+      "<carf:DocSpec><stf:DocTypeIndic>OECD1</stf:DocTypeIndic><stf:DocRefId>" + docBase + "-RCASP000001</stf:DocRefId></carf:DocSpec>" +
       "</carf:RCASP>" +
-      cryptoUserXml(pad(1, 6), pad(1, 10), ref) +
+      cryptoUserXml(pad(1, 6), pad(1, 10), docBase) +
       "</carf:CARFBody></carf:CARF_OECD>"
     );
   }
@@ -303,7 +304,7 @@
     return changed;
   }
 
-  function updateDocSpec(record, messageRef, suffix, newType) {
+  function updateDocSpec(record, docBase, suffix, newType) {
     const ds = child(record, CARF_NS, "DocSpec");
     if (!ds) throw new Error("Record is missing DocSpec");
 
@@ -319,7 +320,7 @@
     for (const c of children(ds, STF_NS, "CorrDocRefId")) ds.removeChild(c);
 
     typeEl.textContent = newType;
-    refEl.textContent = messageRef + "-" + suffix;
+    refEl.textContent = docBase + "-" + suffix;
 
     const corr = ds.ownerDocument.createElementNS(STF_NS, (refEl.prefix ? refEl.prefix + ":" : "") + "CorrDocRefId");
     corr.textContent = oldRef;
@@ -329,11 +330,15 @@
   // ------------------------------------------------------------
   // BUSINESS-RULE TRIGGERS (testing mode)
   //
-  // Each rule can hook into three phases:
-  //   file(ctx, br)        header, RCASP, body, filename, doctype
+  // Each rule can hook into four phases:
+  //   prepare(s, info)     before references are built: change the
+  //                        sending entity, period or MessageRefId so
+  //                        that the MessageRefId and DocRefIds follow
+  //   file(ctx, br)        header, RCASP, body, filename
   //   every(ctx, br, el)   every CryptoUsers record
   //   first(ctx, br, el)   the first CryptoUsers record only
-  // Each change leaves an XML comment next to the tag it changed.
+  // Each change is listed in the result and, if enabled, written as
+  // an XML comment next to the tag it changed.
   // ------------------------------------------------------------
 
   const ALL = ["new", "correction", "deletion"];
@@ -355,12 +360,8 @@
     e.textContent = text;
     return e;
   }
-  function setDocType(el, value) {
-    need(stfChild(el, "DocTypeIndic"), "Record has no DocTypeIndic").textContent = value;
-  }
-  function removeCorr(el) {
-    for (const c of children(docSpec(el), STF_NS, "CorrDocRefId")) c.parentNode.removeChild(c);
-  }
+  const setDocType = (el, value) => { need(stfChild(el, "DocTypeIndic"), "Record has no DocTypeIndic").textContent = value; };
+  const removeCorr = (el) => { for (const c of children(docSpec(el), STF_NS, "CorrDocRefId")) c.parentNode.removeChild(c); };
   function setCorr(el, value) {
     let c = stfChild(el, "CorrDocRefId");
     if (!c) { c = stfEl(el, "CorrDocRefId", ""); docSpec(el).appendChild(c); }
@@ -368,86 +369,82 @@
     return c;
   }
   const userIndividual = (el) => path(el, "UserID", "Individual");
-  const userTin = (el) => child(path(el, "UserID", "Individual") || path(el, "UserID", "Entity"), CARF_NS, "TIN");
-  function userFirstName(el) {
-    const ind = userIndividual(el);
-    return ind ? path(ind, "Name", "FirstName") : path(el, "UserID", "Entity", "Name");
-  }
-  function userLastName(el) {
-    const ind = userIndividual(el);
-    return ind ? path(ind, "Name", "LastName") : path(el, "UserID", "Entity", "Name");
-  }
-  function firstAmount(el) {
+  const userTin = (el) => child(userIndividual(el) || path(el, "UserID", "Entity"), CARF_NS, "TIN");
+  const userFirstName = (el) => userIndividual(el) ? path(userIndividual(el), "Name", "FirstName") : path(el, "UserID", "Entity", "Name");
+  const userLastName = (el) => userIndividual(el) ? path(userIndividual(el), "Name", "LastName") : path(el, "UserID", "Entity", "Name");
+  const userCity = (el) => path(userIndividual(el) || path(el, "UserID", "Entity"), "Address", "AddressFix", "City");
+  function firstOf(el, local) {
     for (const rel of children(el, CARF_NS, "RelevantTransactions")) {
+      const direct = child(rel, CARF_NS, local);
+      if (direct) return direct;
       for (const tx of rel.children) {
-        const a = child(tx, CARF_NS, "Amount");
+        const a = child(tx, CARF_NS, local);
         if (a) return a;
       }
     }
     return null;
   }
-  const rcaspEntity = (ctx) => path(ctx.rcasp, "RCASP_ID", "Entity");
-  const header = (ctx, local) => need(child(ctx.header, CARF_NS, local), "MessageSpec has no " + local);
+  const rcaspParty = (ctx) => path(ctx.rcasp, "RCASP_ID", "Entity") || path(ctx.rcasp, "RCASP_ID", "Individual");
+  const rcaspTin = (ctx, br) => need(child(rcaspParty(ctx), CARF_NS, "TIN"), br.id + ": the RCASP has no TIN.");
+  const headerEl = (ctx, local) => need(child(ctx.header, CARF_NS, local), "MessageSpec has no " + local);
+  const yearOf = (period) => parseInt(String(period).slice(0, 4), 10);
   const stripComments = (el) => {
     for (const n of Array.from(el.childNodes)) {
       if (n.nodeType === 8) el.removeChild(n);
       else if (n.nodeType === 1) stripComments(n);
     }
   };
-  function insertIN(ctx, br, attrs, value, text) {
-    const ent = need(rcaspEntity(ctx), br.id + " needs the RCASP to be an Entity (it can't be combined with BR-019).");
-    const inEl = mkCarf(ent, "IN", value);
-    for (const [k, v] of Object.entries(attrs)) inEl.setAttribute(k, v);
-    const after = children(ent, CARF_NS, "TIN").pop() || child(ent, CARF_NS, "ResCountryCode");
-    ent.insertBefore(inEl, after ? after.nextSibling : ent.firstChild);
-    ctx.note(br, inEl, text);
+  // Make the RCASP a resend (OECD0): DocRefId as given, CorrDocRefId kept or removed.
+  function resendRcasp(ctx, br, docRefId, keepCorr, text) {
+    need(ctx.rcasp, br.id + " needs an RCASP.");
+    setDocType(ctx.rcasp, "OECD0");
+    stfChild(ctx.rcasp, "DocRefId").textContent = docRefId;
+    if (keepCorr) setCorr(ctx.rcasp, docRefId); else removeCorr(ctx.rcasp);
+    ctx.note(br, stfChild(ctx.rcasp, "DocTypeIndic"), text);
   }
-  function changePeriod(ctx, br) {
-    const rp = header(ctx, "ReportingPeriod");
-    const old = rp.textContent.trim();
-    const year = parseInt(old.slice(0, 4), 10);
-    const next = (year - 1 >= 2026 ? year - 1 : year + 1) + old.slice(4);
-    rp.textContent = next;
-    ctx.note(br, rp, "ReportingPeriod changed from " + old + " (original submission) to " + next);
+  function shiftPeriod(s) {
+    const y = yearOf(s.period);
+    s.period = (y - 1 >= 2026 ? y - 1 : y + 1) + String(s.period).slice(4);
+  }
+  function notePeriod(ctx, br, extra) {
+    ctx.note(br, headerEl(ctx, "ReportingPeriod"),
+      "ReportingPeriod changed from " + ctx.orig.period + " to " + ctx.settings.period +
+      " (MessageRefId and DocRefIds use the new year)" + (extra || ""));
   }
 
   const BR_RULES = [
     {
       id: "BR-001", scenario: "01-002", area: "Threat Scan", outcome: "BR50005",
-      what: "Submit file that triggers a failed threat scan",
-      how: "Adds a DOCTYPE with an internal ENTITY declaration above the root element, a pattern XML threat scanners block.",
-      modes: ALL, assumed: true,
-      file(ctx, br) {
-        ctx.doctype = "<!DOCTYPE " + ctx.root.nodeName + ' [\n  <!ENTITY br001 "BR-001 threat scan test">\n]>';
-        ctx.fileNote(br, "DOCTYPE with an internal ENTITY declaration added below to trigger the threat scan");
+      what: "Submit file that triggers BR50005 Failed Threat Scan",
+      how: "Adds the SQL-injection sequence /* to the first CryptoUser's CryptoAsset value (Bitcoin /*).",
+      modes: ALL,
+      first(ctx, br, el) {
+        const a = need(firstOf(el, "CryptoAsset"), "BR-001: the first CryptoUser has no CryptoAsset.");
+        a.textContent = a.textContent + " /*";
+        ctx.note(br, a, "slash-asterisk SQL injection sequence added to CryptoAsset");
       },
     },
     {
       id: "BR-002", scenario: "01-003", area: "Whitespace", outcome: "Temp 1",
       what: "Submit file containing invalid whitespace values",
-      how: "RCASP name gets leading, trailing and repeated spaces (e.g. \"  Example   Crypto   Ltd  \").",
-      modes: ALL, assumed: true,
-      file(ctx, br) {
-        const r = need(ctx.rcasp, "BR-002 needs an RCASP.");
-        const name = child(rcaspEntity(ctx), CARF_NS, "Name") || path(r, "RCASP_ID", "Individual", "Name", "FirstName");
-        need(name, "BR-002: couldn't find the RCASP name.");
-        name.textContent = "  " + name.textContent.trim().replace(/ /g, "   ") + "  ";
-        ctx.note(br, name, "leading, trailing and repeated spaces added to the RCASP name");
+      how: "The first CryptoUser's City (a StringMin1 element) is set to three spaces, which is empty after whitespace collapse.",
+      modes: ALL,
+      first(ctx, br, el) {
+        const c = need(userCity(el), "BR-002: the first CryptoUser has no City.");
+        c.textContent = "   ";
+        ctx.note(br, c, "City is whitespace only, empty after whitespace collapse");
       },
     },
     {
       id: "BR-003", scenario: "01-004", area: "Test Data", outcome: "BR50010",
-      what: "Submit test data in a production submission",
-      how: "Every DocTypeIndic is switched to its test-data equivalent: OECD1→OECD11, OECD2→OECD12, OECD3→OECD13.",
+      what: "Submit test data in production submission",
+      how: "Every DocTypeIndic is switched to its test-data value: OECD0→OECD10, OECD1→OECD11, OECD2→OECD12, OECD3→OECD13.",
       modes: ALL, group: "doctype",
-      file(ctx, br) {
-        if (ctx.rcasp) this.every(ctx, br, ctx.rcasp);
-      },
+      file(ctx, br) { if (ctx.rcasp) this.every(ctx, br, ctx.rcasp); },
       every(ctx, br, el) {
         const t = stfChild(el, "DocTypeIndic");
-        if (!t) return;
         const map = { OECD0: "OECD10", OECD1: "OECD11", OECD2: "OECD12", OECD3: "OECD13" };
-        const old = t.textContent.trim();
+        const old = t && t.textContent.trim();
         if (!map[old]) return;
         t.textContent = map[old];
         ctx.note(br, t, old + " changed to test-data value " + map[old]);
@@ -461,62 +458,60 @@
       first(ctx, br, el) {
         const n = need(userFirstName(el), "BR-004: the first CryptoUser has no name.");
         n.textContent = n.textContent + " 😀";
-        ctx.note(br, n, "literal emoji character added to the name");
+        ctx.note(br, n, "emoji added to the first name");
       },
     },
     {
       id: "BR-005", scenario: "01-006", area: "Multiple RCASP", outcome: "Temp 2",
       what: "Submit file containing multiple RCASP identifiers",
-      how: "A second CARFBody with a copy of the RCASP (new DocRefId …-RCASP000002) is added to the message.",
-      modes: ALL, assumed: true,
+      how: "A second CARFBody containing a copy of the RCASP (DocRefId …-RCASP000002) is added; CARFBody may only appear once.",
+      modes: ALL,
       file(ctx, br) {
         need(ctx.rcasp, "BR-005 needs an RCASP.");
         ctx.after.push(() => {
           const body2 = ctx.body.cloneNode(false);
           const r2 = ctx.rcasp.cloneNode(true);
           stripComments(r2);
-          const ref = stfChild(r2, "DocRefId");
-          if (ref) ref.textContent = ctx.ref + "-RCASP000002";
+          stfChild(r2, "DocRefId").textContent = ctx.docBase + "-RCASP000002";
           body2.appendChild(r2);
-          body2.insertBefore(ctx.comment(br, "second CARFBody/RCASP added to the same message", body2), r2);
+          ctx.noteBefore(br, r2, "second CARFBody added to the same message");
           ctx.extraBodies.push(body2);
         });
       },
     },
     {
       id: "BR-006", scenario: "01-007", area: "Active RCASP", outcome: "Temp 3",
-      what: "SendingEntityIN does not match an active RCASP",
-      how: "SendingEntityIN is replaced with an unregistered ID (ZZCAR0000000000). MessageRefId is left unchanged.",
+      what: "SendingEntityIN does not match active RCASP",
+      how: "SendingEntityIN is set to ZZCAR0000000000 (not a live RCASP ID). The MessageRefId and DocRefIds are rebuilt with it so they stay consistent.",
       modes: ALL,
+      prepare(s) { s.entity = "ZZCAR0000000000"; },
       file(ctx, br) {
-        const s = header(ctx, "SendingEntityIN");
-        const old = s.textContent.trim();
-        s.textContent = "ZZCAR0000000000";
-        ctx.note(br, s, "SendingEntityIN changed from " + old + " to an unregistered ID");
+        ctx.note(br, headerEl(ctx, "SendingEntityIN"), "SendingEntityIN changed from " + ctx.orig.entity + " to an ID that is not a live RCASP");
       },
     },
     {
       id: "BR-007", scenario: "01-007", area: "Message Reference", outcome: "BR50008",
       what: "Invalid MessageRefId format",
-      how: "MessageRefId is replaced with INVALIDREF_<random> (no country/year/entity structure). The filename follows it.",
+      how: "MessageRefId starts with XX instead of GB (e.g. XX2026GB-…). DocRefIds and the filename follow it.",
       modes: ALL, group: "msgref",
+      prepare(s) { s.refCountry = "XX"; },
       file(ctx, br) {
-        const m = header(ctx, "MessageRefId");
-        m.textContent = "INVALIDREF_" + uniqueHex(12);
-        ctx.note(br, m, "MessageRefId does not follow the GB2026GB-<entity>-<id> format");
+        ctx.note(br, headerEl(ctx, "MessageRefId"), "MessageRefId starts with XX instead of GB");
       },
     },
     {
       id: "BR-008", scenario: "01-007", area: "Message Reference", outcome: "BR50009",
       what: "Duplicate MessageRefId",
-      how: "Correction/deletion: reuses the previous file's MessageRefId. New: reuses the last MessageRefId generated in this browser (submit that file first).",
+      how: "Correction/deletion: reuses the previous file's MessageRefId. New: reuses the last MessageRefId generated in this browser (that file must have been submitted). DocRefIds get an extra unique part so they don't clash.",
       modes: ALL, group: "msgref",
+      prepare(s, info) {
+        s.ref = need(info.prevRef || info.lastRef,
+          "BR-008 needs an earlier MessageRefId to reuse. Generate and submit a file first, or use a correction/deletion.");
+        s.docExtra = "-" + uniqueHex(6);
+      },
       file(ctx, br) {
-        const reuse = need(ctx.prevRef || ctx.lastRef,
-          "BR-008 needs an earlier MessageRefId to reuse. Generate (and submit) a file first, or use a correction/deletion.");
-        const m = header(ctx, "MessageRefId");
-        m.textContent = reuse;
-        ctx.note(br, m, "MessageRefId reused from " + (ctx.prevRef ? "the previous file" : "the last file generated in this browser"));
+        ctx.note(br, headerEl(ctx, "MessageRefId"),
+          "MessageRefId reused from " + (ctx.prevRef ? "the previous file" : "the last file generated in this browser"));
       },
     },
     {
@@ -533,82 +528,82 @@
       id: "BR-010", scenario: "01-007", area: "Reporting Period", outcome: "Temp 4",
       what: "Reporting period end date is not 31 December",
       how: "ReportingPeriod is set to 30 June of the same year (e.g. 2026-06-30).",
-      modes: ALL, group: "period", assumed: true,
-      file(ctx, br) {
-        const rp = header(ctx, "ReportingPeriod");
-        const old = rp.textContent.trim();
-        rp.textContent = old.slice(0, 4) + "-06-30";
-        ctx.note(br, rp, "ReportingPeriod end date changed from " + old + " so it is not 31 December");
-      },
+      modes: ALL, group: "period",
+      prepare(s) { s.period = yearOf(s.period) + "-06-30"; },
+      file(ctx, br) { notePeriod(ctx, br); },
     },
     {
       id: "BR-011", scenario: "01-007", area: "Reporting Period", outcome: "Temp 5",
       what: "Reporting period start year invalid",
-      how: "ReportingPeriod is set to 2025-12-31, before CARF reporting starts (2026).",
+      how: "ReportingPeriod is set to 2025-12-31 (earlier than 2026).",
       modes: ALL, group: "period",
-      file(ctx, br) {
-        const rp = header(ctx, "ReportingPeriod");
-        rp.textContent = "2025-12-31";
-        ctx.note(br, rp, "ReportingPeriod year set to 2025, before CARF starts");
-      },
+      prepare(s) { s.period = "2025-12-31"; },
+      file(ctx, br) { notePeriod(ctx, br); },
     },
     {
       id: "BR-012", scenario: "01-007", area: "Reporting Period", outcome: "Temp 6",
       what: "Future reporting period submitted",
-      how: "ReportingPeriod is set to 31 December of next year.",
+      how: "ReportingPeriod is set to 31 December next year (beyond the end of the current calendar year).",
       modes: ALL, group: "period",
-      file(ctx, br) {
-        const rp = header(ctx, "ReportingPeriod");
-        rp.textContent = new Date().getUTCFullYear() + 1 + "-12-31";
-        ctx.note(br, rp, "ReportingPeriod set to a future year");
-      },
+      prepare(s) { s.period = new Date().getUTCFullYear() + 1 + "-12-31"; },
+      file(ctx, br) { notePeriod(ctx, br); },
     },
     {
       id: "BR-013", scenario: "01-007", area: "Message Type 703", outcome: "BR80015",
-      what: "MessageTypeIndic CARF703 contains a CARF body",
-      how: "MessageTypeIndic is set to CARF703 (no data to report) while the RCASP and CryptoUsers are kept.",
+      what: "MessageTypeIndic 703 contains CARF body",
+      how: "MessageTypeIndic is set to CARF703 (nil report) while the CARFBody is kept.",
       modes: ALL,
       file(ctx, br) {
-        const t = header(ctx, "MessageTypeIndic");
+        const t = headerEl(ctx, "MessageTypeIndic");
         const old = t.textContent.trim();
         t.textContent = "CARF703";
-        ctx.note(br, t, "MessageTypeIndic changed from " + old + " to CARF703 but the body still has data");
+        ctx.note(br, t, "MessageTypeIndic changed from " + old + " to CARF703 but the CARFBody is still present");
       },
     },
     {
       id: "BR-014", scenario: "01-008", area: "Amount Validation", outcome: "BR60001",
-      what: "Amount less than or equal to zero",
-      how: "The first CryptoUser's first transaction Amount is set to 0.00.",
+      what: "Amount less than zero",
+      how: "The first CryptoUser's first Amount is set to -1.00 (Amount must be 0 or more).",
       modes: ALL,
       first(ctx, br, el) {
-        const a = need(firstAmount(el), "BR-014: the first CryptoUser has no Amount.");
+        const a = need(firstOf(el, "Amount"), "BR-014: the first CryptoUser has no Amount.");
         const old = a.textContent.trim();
-        a.textContent = "0.00";
-        ctx.note(br, a, "Amount changed from " + old + " to 0.00");
+        a.textContent = "-1.00";
+        ctx.note(br, a, "Amount changed from " + old + " to -1.00");
       },
     },
     {
       id: "BR-015", scenario: "01-008", area: "Controlling Person", outcome: "BR60002",
-      what: "Mandatory controlling person omitted",
-      how: "Needs info: an example of an Entity CryptoUser that requires a ControllingPerson (from the CARF schema or user guide).",
-      modes: ALL, needsInfo: true,
+      what: "ControllingPerson present for an Individual CryptoUser",
+      how: "A ControllingPerson (copy of the user's Individual details) is added after UserID on the first CryptoUser, who is an Individual.",
+      modes: ALL, assumed: true,
+      first(ctx, br, el) {
+        const ind = need(userIndividual(el), "BR-015: the first CryptoUser is not an Individual.");
+        const uid = child(el, CARF_NS, "UserID");
+        const cp = mkCarf(el, "ControllingPerson");
+        const cpInd = ind.cloneNode(true);
+        stripComments(cpInd);
+        cp.appendChild(cpInd);
+        el.insertBefore(cp, uid.nextSibling);
+        ctx.note(br, cp, "ControllingPerson added although the CryptoUser is an Individual");
+      },
     },
     {
       id: "BR-016", scenario: "01-008", area: "Birth Date", outcome: "BR60007",
       what: "Invalid birth date range",
-      how: "The first CryptoUser's BirthDate is set to 1850-01-01.",
+      how: "The first CryptoUser's BirthDate is set to 1899-12-31 (must be 1900 or later).",
       modes: ALL,
       first(ctx, br, el) {
         const b = need(path(el, "UserID", "Individual", "BirthInfo", "BirthDate"), "BR-016: the first CryptoUser has no BirthDate.");
         const old = b.textContent.trim();
-        b.textContent = "1850-01-01";
-        ctx.note(br, b, "BirthDate changed from " + old + " to 1850-01-01 (out of range)");
+        b.textContent = "1899-12-31";
+        ctx.note(br, b, "BirthDate changed from " + old + " to 1899-12-31");
       },
     },
     {
       id: "BR-019", scenario: "01-008", area: "Individual RCASP", outcome: "BR60009",
-      what: "Missing or invalid birth date for an Individual RCASP",
-      how: "The RCASP is changed from an Entity to an Individual (same TIN and address) with no BirthInfo.",
+      what: "Missing or invalid birth date for Individual RCASP",
+      how: "The RCASP is changed from an Entity to an Individual (same TIN and address) with BirthDate 1990-01-01; an Individual RCASP must use 1900-01-01.",
       modes: ALL,
       file(ctx, br) {
         const id = need(path(ctx.rcasp, "RCASP_ID"), "BR-019 needs an RCASP.");
@@ -621,161 +616,162 @@
         name.appendChild(mkCarf(ent, "LastName", "RCASP"));
         ind.appendChild(name);
         for (const e of children(ent, CARF_NS, "Address")) ind.appendChild(e.cloneNode(true));
+        const bi = mkCarf(ent, "BirthInfo");
+        bi.appendChild(mkCarf(ent, "BirthDate", "1990-01-01"));
+        ind.appendChild(bi);
         id.replaceChild(ind, ent);
-        ctx.note(br, ind, "RCASP changed from Entity to Individual with no BirthInfo");
+        ctx.note(br, ind, "RCASP changed to an Individual with BirthDate 1990-01-01 instead of 1900-01-01");
       },
     },
     {
       id: "BR-020", scenario: "01-008", area: "TIN Validation", outcome: "Temp 8",
-      what: "Invalid TIN supplied",
-      how: "The first CryptoUser's TIN is set to INV@LID#TIN (not a valid TIN format).",
-      modes: ALL, group: "tin",
+      what: "Invalid TIN supplied (NOTIN rules)",
+      how: "The first CryptoUser's TIN is set to NOTIN but keeps issuedBy and has no unknown=\"true\".",
+      modes: ALL, group: "tinUser",
       first(ctx, br, el) {
         const t = need(userTin(el), "BR-020: the first CryptoUser has no TIN.");
-        const old = t.textContent.trim();
-        t.textContent = "INV@LID#TIN";
-        ctx.note(br, t, "TIN changed from " + old + " to INV@LID#TIN (invalid format)");
+        t.textContent = "NOTIN";
+        t.removeAttribute("unknown");
+        if (!t.hasAttribute("issuedBy")) t.setAttribute("issuedBy", "GB");
+        ctx.note(br, t, "TIN is NOTIN but issuedBy is present and unknown=true is missing");
       },
     },
     {
       id: "BR-021", scenario: "01-008", area: "TIN Validation", outcome: "BR60008",
       what: "Unknown TIN supplied",
-      how: "The first CryptoUser's TIN is set to 9999999999 (correct shape, not a real TIN).",
-      modes: ALL, group: "tin", assumed: true,
+      how: "unknown=\"true\" is added to the first CryptoUser's TIN while it keeps a real value (should be NOTIN). Also breaks Temp 9.",
+      modes: ALL, group: "tinUser",
       first(ctx, br, el) {
         const t = need(userTin(el), "BR-021: the first CryptoUser has no TIN.");
-        const old = t.textContent.trim();
-        t.textContent = "9999999999";
-        ctx.note(br, t, "TIN changed from " + old + " to 9999999999 (well-formed but unknown)");
+        t.setAttribute("unknown", "true");
+        ctx.note(br, t, "unknown=true on a TIN that is not NOTIN");
       },
     },
     {
-      id: "BR-022", scenario: "01-008", area: "IN Validation", outcome: "Temp 12",
-      what: "Invalid Identification Number",
-      how: "Adds <IN issuedBy=\"GB\" INType=\"Other\">INV@LID#IN</IN> to the RCASP Entity, after its TIN.",
-      modes: ALL, group: "in", assumed: true,
-      file(ctx, br) {
-        insertIN(ctx, br, { issuedBy: "GB", INType: "Other" }, "INV@LID#IN", "IN added with an invalid value");
+      id: "BR-022", scenario: "01-008", area: "TIN Validation (Individual)", outcome: "Temp 12",
+      what: "Invalid individual TIN: issuedBy missing",
+      how: "The issuedBy attribute is removed from the first CryptoUser's (Individual) TIN, which is not NOTIN. Also breaks Temp 9.",
+      modes: ALL, group: "tinUser",
+      first(ctx, br, el) {
+        const t = need(path(el, "UserID", "Individual", "TIN"), "BR-022: the first CryptoUser is not an Individual with a TIN.");
+        t.removeAttribute("issuedBy");
+        ctx.note(br, t, "issuedBy removed from an individual TIN that is not NOTIN");
       },
     },
     {
       id: "BR-023", scenario: "01-008", area: "Correction Validation", outcome: "Temp 16",
-      what: "Invalid CorrDocRefId",
-      how: "The first CryptoUser's CorrDocRefId points at the previous RCASP's DocRefId (the wrong type of record).",
-      modes: CD, group: "corr", assumed: true,
-      first(ctx, br, el) {
-        const c = setCorr(el, need(ctx.prevRcaspDocRefId, "BR-023: the previous RCASP has no DocRefId."));
-        ctx.note(br, c, "CorrDocRefId points at the RCASP's DocRefId instead of this CryptoUser's");
+      what: "CorrDocRefId present on an OECD0 (resend) record",
+      how: "The RCASP is sent as a resend (OECD0, DocRefId = the previous RCASP DocRefId) but still carries a CorrDocRefId.",
+      modes: CD, group: "rcaspdoc",
+      file(ctx, br) {
+        resendRcasp(ctx, br, need(ctx.prevRcaspDocRefId, "BR-023: the previous RCASP has no DocRefId."), true,
+          "RCASP is OECD0 (resend) but has a CorrDocRefId");
       },
     },
     {
       id: "BR-024", scenario: "01-008", area: "Mandatory Entity", outcome: "Temp 14",
-      what: "RCASP and CryptoUser absent",
-      how: "The RCASP and every CryptoUsers record are removed, leaving an empty CARFBody. (Likely also fails schema.)",
-      modes: ALL, group: "records", removesRecords: true,
+      what: "RCASP and Crypto User absent",
+      how: "The RCASP and every CryptoUsers record are removed, leaving an empty CARFBody. Note: Temp 14 is marked DROPPED in the rules, and this will probably fail schema (50007).",
+      modes: ALL, group: "records", removesRecords: true, assumed: true,
       file(ctx, br) {
-        ctx.bodyNotes.push(ctx.commentText(br, "RCASP and all CryptoUsers removed"));
+        ctx.bodyNote(br, "RCASP and all CryptoUsers removed");
         ctx.rcasp = null;
         ctx.noRecords = true;
       },
     },
     {
       id: "BR-025", scenario: "01-009", area: "Resend Option", outcome: "BR80013",
-      what: "Invalid resend scenario",
-      how: "In a new (CARF701) submission, the RCASP DocTypeIndic is set to OECD0 (resend).",
-      modes: ["new"], group: "rcaspdoc", assumed: true,
+      what: "Invalid resend scenario: unknown DocRefId",
+      how: "The RCASP is sent as a resend (OECD0) with a DocRefId that was never submitted (…-RCASP999999).",
+      modes: ALL, group: "rcaspdoc",
       file(ctx, br) {
-        need(ctx.rcasp, "BR-025 needs an RCASP.");
-        setDocType(ctx.rcasp, "OECD0");
-        ctx.note(br, stfChild(ctx.rcasp, "DocTypeIndic"), "RCASP set to OECD0 (resend) in a new submission");
+        resendRcasp(ctx, br, (ctx.prevRef || ctx.docBase) + "-RCASP999999", false,
+          "RCASP is OECD0 (resend) with a DocRefId that was never submitted");
       },
     },
     {
       id: "BR-026", scenario: "01-010", area: "DocRefId", outcome: "BR80014",
-      what: "Invalid DocRefId",
-      how: "The first CryptoUser's DocRefId reuses the DocRefId of the record it corrects (a DocRefId that was already submitted).",
-      modes: CD, group: "docref", assumed: true,
-      first(ctx, br, el) {
-        const c = need(stfChild(el, "CorrDocRefId"), "BR-026: the first CryptoUser has no CorrDocRefId.");
-        const r = stfChild(el, "DocRefId");
-        r.textContent = c.textContent;
-        ctx.note(br, r, "DocRefId reuses an already-submitted DocRefId");
+      what: "Invalid DocRefId: resend of an outdated RCASP",
+      how: "The RCASP is sent as a resend (OECD0) using an RCASP DocRefId that a later correction has replaced. The previous file must be a correction (CARF702).",
+      modes: CD, group: "rcaspdoc",
+      file(ctx, br) {
+        const old = need(ctx.prevRcaspCorr,
+          "BR-026 needs the previous file to be a correction (CARF702), so there is an outdated RCASP DocRefId to resend.");
+        resendRcasp(ctx, br, old, false, "RCASP is OECD0 (resend) using an outdated RCASP DocRefId");
       },
     },
     {
       id: "BR-027", scenario: "01-011", area: "Reporting Period Change", outcome: "Temp 15",
-      what: "Correction changes the reporting period",
-      how: "ReportingPeriod is moved one year from the previous file's (back a year if 2027 or later, otherwise forward).",
-      modes: CD, group: "period",
-      file(ctx, br) { changePeriod(ctx, br); },
+      what: "Correction changes reporting period",
+      how: "ReportingPeriod is moved one year from the previous file's (forward if the previous year is 2026, which also breaks Temp 6).",
+      modes: ["correction"], group: "period",
+      prepare(s) { shiftPeriod(s); },
+      file(ctx, br) { notePeriod(ctx, br, ", RCASP is OECD2"); },
     },
     {
       id: "BR-028", scenario: "01-012", area: "DocRefId Format", outcome: "BR80001",
       what: "Invalid DocRefId format",
-      how: "The first CryptoUser's DocRefId is replaced with INVALID_DOCREFID_<random> (not based on the MessageRefId).",
+      how: "The first CryptoUser's DocRefId is replaced with INVALIDDOCREF<random>, which does not start with the MessageRefId.",
       modes: ALL, group: "docref",
       first(ctx, br, el) {
         const r = need(stfChild(el, "DocRefId"), "BR-028: the first CryptoUser has no DocRefId.");
-        r.textContent = "INVALID_DOCREFID_" + uniqueHex(12);
-        ctx.note(br, r, "DocRefId does not follow the <MessageRefId>-<suffix> format");
+        r.textContent = "INVALIDDOCREF" + uniqueHex(12);
+        ctx.note(br, r, "DocRefId does not start with the MessageRefId");
       },
     },
     {
       id: "BR-029", scenario: "01-012", area: "CorrDocRefId", outcome: "BR80004",
-      what: "Invalid CorrDocRefId reference",
-      how: "A new (OECD1) record is given a CorrDocRefId, which new data must not have.",
+      what: "CorrDocRefId on new (OECD1) data",
+      how: "The first CryptoUser (OECD1) is given a CorrDocRefId, which only OECD2/OECD3 may have.",
       modes: ["new"], group: "corr",
       first(ctx, br, el) {
-        const c = setCorr(el, ctx.ref + "-USER999999");
-        ctx.note(br, c, "CorrDocRefId added to a new (OECD1) record");
+        const c = setCorr(el, ctx.docBase + "-USER999999");
+        ctx.note(br, c, "CorrDocRefId added to a new OECD1 record");
       },
     },
     {
       id: "BR-030", scenario: "01-013", area: "Duplicate DocRefId", outcome: "BR80000",
       what: "Duplicate DocRefId submitted",
       how: "An extra copy of the first CryptoUser is added with the same DocRefId.",
-      modes: ALL,
+      modes: ALL, group: "docref",
       first(ctx, br, el) {
         const dup = el.cloneNode(true);
         stripComments(dup);
-        const r = stfChild(dup, "DocRefId");
-        if (ctx.mode !== "new") {
-          if (ctx.prevSecondDocRefId) setCorr(dup, ctx.prevSecondDocRefId);
-        }
-        ctx.note(br, r, "same DocRefId as the record above" +
-          (ctx.mode !== "new" && !ctx.prevSecondDocRefId ? " (CorrDocRefId is also duplicated: the previous file has only one CryptoUser)" : ""));
+        if (ctx.mode !== "new" && ctx.prevSecondDocRefId) setCorr(dup, ctx.prevSecondDocRefId);
+        ctx.note(br, stfChild(dup, "DocRefId"), "same DocRefId as the record above" +
+          (ctx.mode !== "new" && !ctx.prevSecondDocRefId ? " (CorrDocRefId also duplicated: the previous file has only one CryptoUser)" : ""));
         ctx.extraRecords.push(dup);
       },
     },
     {
       id: "BR-031", scenario: "01-014", area: "RCASP Nexus", outcome: "BR60011",
-      what: "RCASP has no Other Nexus or CryptoUser",
-      how: "Every CryptoUsers record is removed; the RCASP stays with its normal Nexus and no OtherNexus.",
-      modes: ALL, group: "records", removesRecords: true,
+      what: "RCASP has no OtherNexus or CryptoUser",
+      how: "A new (CARF701) submission with every CryptoUsers record removed and no OtherNexus on the RCASP.",
+      modes: ["new"], group: "records", removesRecords: true,
       file(ctx, br) {
-        ctx.bodyNotes.push(ctx.commentText(br, "all CryptoUsers removed; the RCASP has no OtherNexus"));
+        ctx.bodyNote(br, "all CryptoUsers removed; the RCASP has no OtherNexus");
         ctx.noRecords = true;
       },
     },
     {
       id: "BR-032", scenario: "01-014", area: "DocTypeIndic", outcome: "BR80010",
       what: "Invalid DocTypeIndic combination",
-      how: "In a correction/deletion, the first CryptoUser is changed to OECD1 (new data) with no CorrDocRefId, mixing new and corrected records.",
+      how: "In a CARF702, the first CryptoUser is set to OECD1 (new data, CorrDocRefId removed); CARF702 only allows OECD0/2/3.",
       modes: CD, group: "doctype",
       first(ctx, br, el) {
         setDocType(el, "OECD1");
         removeCorr(el);
-        ctx.note(br, stfChild(el, "DocTypeIndic"), "record set to OECD1 inside a correction/deletion message");
+        ctx.note(br, stfChild(el, "DocTypeIndic"), "OECD1 record inside a CARF702 message");
       },
     },
     {
       id: "BR-033", scenario: "01-015", area: "CorrDocRefId", outcome: "BR80005",
       what: "Missing CorrDocRefId",
-      how: "The first CryptoUser's CorrDocRefId is removed.",
+      how: "The first CryptoUser's CorrDocRefId is removed (OECD2/OECD3 must have one).",
       modes: CD, group: "corr",
       first(ctx, br, el) {
         removeCorr(el);
-        ctx.note(br, stfChild(el, "DocRefId"), "CorrDocRefId removed from this correction/deletion record");
+        ctx.note(br, stfChild(el, "DocRefId"), "CorrDocRefId removed from this OECD2/OECD3 record");
       },
     },
     {
@@ -786,7 +782,7 @@
       first(ctx, br, el) {
         const dup = el.cloneNode(true);
         stripComments(dup);
-        stfChild(dup, "DocRefId").textContent = ctx.ref + "-USERDUPCORR";
+        stfChild(dup, "DocRefId").textContent = ctx.docBase + "-USERDUPCORR";
         const c = need(stfChild(dup, "CorrDocRefId"), "BR-034: the first CryptoUser has no CorrDocRefId (it can't be combined with BR-033).");
         ctx.note(br, c, "same CorrDocRefId as the record above");
         ctx.extraRecords.push(dup);
@@ -804,76 +800,87 @@
     },
     {
       id: "BR-036", scenario: "01-017", area: "CorrDocRefId", outcome: "BR80003",
-      what: "Invalid CorrDocRefId value (no longer valid)",
-      how: "Points the first CryptoUser at an older version of the record that has already been corrected. The previous file must itself be a correction (CARF702).",
+      what: "Invalid CorrDocRefId value (outdated record)",
+      how: "The first CryptoUser's CorrDocRefId points at a version of the record that a later correction replaced. The previous file must be a correction (CARF702).",
       modes: CD, group: "corr",
       first(ctx, br, el) {
         const old = need(ctx.prevFirstCorr,
-          "BR-036 needs the previous file to be a correction (CARF702): its records must have a CorrDocRefId to point back to.");
+          "BR-036 needs the previous file to be a correction (CARF702), so there is an outdated DocRefId to point at.");
         const c = setCorr(el, old);
-        ctx.note(br, c, "CorrDocRefId points to an older version of the record that has already been corrected");
+        ctx.note(br, c, "CorrDocRefId points to a version that has already been corrected");
       },
     },
     {
       id: "BR-037", scenario: "01-018", area: "Correction Validation", outcome: "Temp 18",
-      what: "Invalid correction against the original submission",
-      how: "The first corrected CryptoUser is identical to the original: no business data changes, only the DocSpec.",
-      modes: ["correction"], assumed: true,
-      file(ctx) { ctx.skipFirstCorrection = true; },
+      what: "CryptoUser correction not related to its RCASP",
+      how: "The first CryptoUser's CorrDocRefId is set to a CryptoUser DocRefId from a different RCASP (enter it below).",
+      modes: CD, group: "corr",
+      param: { label: "CryptoUser DocRefId from a different RCASP", placeholder: "GB2026GB-ZXCAR…-…-USER000001" },
       first(ctx, br, el) {
-        ctx.note(br, docSpec(el), "this correction changes no data compared with the original record");
+        const other = need((ctx.params["BR-037"] || "").trim(), "BR-037 needs a CryptoUser DocRefId from a different RCASP. Enter it in the BR pop-up.");
+        const c = setCorr(el, other);
+        ctx.note(br, c, "CorrDocRefId points to a CryptoUser that belongs to a different RCASP");
       },
     },
     {
       id: "BR-038", scenario: "01-018", area: "Reporting Period", outcome: "Temp 15",
-      what: "Correction attempts a reporting period change",
-      how: "Same as BR-027: ReportingPeriod is moved one year from the previous file's.",
-      modes: CD, group: "period",
-      file(ctx, br) { changePeriod(ctx, br); },
+      what: "Correction attempts reporting period change",
+      how: "Same execution as BR-027: ReportingPeriod is moved one year from the previous file's while the RCASP is OECD2.",
+      modes: ["correction"], group: "period",
+      prepare(s) { shiftPeriod(s); },
+      file(ctx, br) { notePeriod(ctx, br, ", RCASP is OECD2"); },
     },
     {
       id: "BR-039", scenario: "01-019", area: "Deletion Validation", outcome: "BR80009",
-      what: "Delete record with invalid DocTypeIndic",
+      what: "Delete RCASP without deleting all CryptoUsers",
       how: "In a deletion, the RCASP is OECD3 but the first CryptoUser is set to OECD2 (corrected, not deleted).",
       modes: ["deletion"], group: "doctype",
       first(ctx, br, el) {
         setDocType(el, "OECD2");
-        ctx.note(br, stfChild(el, "DocTypeIndic"), "record set to OECD2 while the RCASP is deleted (OECD3)");
+        ctx.note(br, stfChild(el, "DocTypeIndic"), "CryptoUser not deleted while its RCASP is deleted");
       },
     },
     {
       id: "BR-040", scenario: "01-008", area: "TIN Validation", outcome: "Temp 9",
       what: "TIN attributes do not comply with TIN rules",
-      how: "The issuedBy attribute is removed from the first CryptoUser's TIN.",
-      modes: ALL, group: "tin", assumed: true,
-      first(ctx, br, el) {
-        const t = need(userTin(el), "BR-040: the first CryptoUser has no TIN.");
+      how: "The issuedBy attribute is removed from the RCASP's TIN, which is not NOTIN.",
+      modes: ALL, group: "tinRcasp",
+      file(ctx, br) {
+        const t = rcaspTin(ctx, br);
         t.removeAttribute("issuedBy");
-        ctx.note(br, t, "issuedBy attribute removed from TIN");
+        ctx.note(br, t, "issuedBy removed from a TIN that is not NOTIN");
       },
     },
     {
-      id: "BR-041", scenario: "01-008", area: "IN Validation", outcome: "Temp 10",
-      what: "IN element is missing the mandatory issuedBy or INType attributes",
-      how: "Adds <IN>12345678</IN> with no attributes to the RCASP Entity, after its TIN.",
-      modes: ALL, group: "in", assumed: true,
+      id: "BR-041", scenario: "01-008", area: "TIN Validation (INType)", outcome: "Temp 10",
+      what: "TIN missing mandatory issuedBy or INType",
+      how: "The RCASP's TIN gets INType=\"LEI\" and loses issuedBy (both are required when the value is not NOTIN). Also breaks Temp 9.",
+      modes: ALL, group: "tinRcasp", assumed: true,
       file(ctx, br) {
-        insertIN(ctx, br, {}, "12345678", "IN added without issuedBy or INType");
+        const t = rcaspTin(ctx, br);
+        t.removeAttribute("issuedBy");
+        t.setAttribute("INType", "LEI");
+        ctx.note(br, t, "INType present but issuedBy missing on a TIN that is not NOTIN");
       },
     },
     {
-      id: "BR-042", scenario: "01-008", area: "IN Validation", outcome: "Temp 11",
-      what: "IN value is NOTIN and INType is not Other",
-      how: "Adds <IN issuedBy=\"GB\" INType=\"LEI\">NOTIN</IN> to the RCASP Entity, after its TIN.",
-      modes: ALL, group: "in", assumed: true,
+      id: "BR-042", scenario: "01-008", area: "TIN Validation (INType)", outcome: "Temp 11",
+      what: "TIN is NOTIN and INType is not Other",
+      how: "The RCASP's TIN is set to NOTIN with INType=\"LEI\" (unknown=\"true\", no issuedBy, so the NOTIN rules are met).",
+      modes: ALL, group: "tinRcasp", assumed: true,
       file(ctx, br) {
-        insertIN(ctx, br, { issuedBy: "GB", INType: "LEI" }, "NOTIN", "IN is NOTIN with INType LEI (not Other)");
+        const t = rcaspTin(ctx, br);
+        t.textContent = "NOTIN";
+        t.removeAttribute("issuedBy");
+        t.setAttribute("unknown", "true");
+        t.setAttribute("INType", "LEI");
+        ctx.note(br, t, "TIN is NOTIN with INType LEI instead of Other");
       },
     },
     {
       id: "BR-043", scenario: "01-009", area: "OECD0 Validation", outcome: "BR80008",
       what: "OECD0 used outside the RCASP element",
-      how: "The first CryptoUser's DocTypeIndic is set to OECD0 (only allowed on the RCASP).",
+      how: "The first CryptoUser's DocTypeIndic is set to OECD0 (only the RCASP may use it).",
       modes: ALL, group: "doctype",
       first(ctx, br, el) {
         setDocType(el, "OECD0");
@@ -882,37 +889,34 @@
     },
     {
       id: "BR-044", scenario: "01-012", area: "CorrMessageRefId Validation", outcome: "BR80006",
-      what: "CorrMessageRefId inside the DocSpec element",
-      how: "Adds a CorrMessageRefId (the previous or current MessageRefId) to the first CryptoUser's DocSpec.",
+      what: "CorrMessageRefId within DocSpec",
+      how: "A CorrMessageRefId (previous or current MessageRefId) is added to the first CryptoUser's DocSpec.",
       modes: ALL,
       first(ctx, br, el) {
-        const ds = docSpec(el);
         const cm = stfEl(el, "CorrMessageRefId", ctx.prevRef || ctx.ref);
-        ds.insertBefore(cm, stfChild(el, "CorrDocRefId"));
+        docSpec(el).insertBefore(cm, stfChild(el, "CorrDocRefId"));
         ctx.note(br, cm, "CorrMessageRefId must not be used in DocSpec");
       },
     },
     {
       id: "BR-045", scenario: "01-005", area: "Emoji Validation", outcome: "Temp 19",
-      what: "Emoji supplied as a Unicode character reference",
-      how: "&#x1F600; (an escaped emoji) is added to the first CryptoUser's last name.",
+      what: "Submit file containing emoji Unicode characters",
+      how: "A multi-character emoji sequence (👨‍💻, joined with a zero-width joiner) is added to the first CryptoUser's last name.",
       modes: ALL,
       first(ctx, br, el) {
         const n = need(userLastName(el), "BR-045: the first CryptoUser has no name.");
-        n.textContent = n.textContent + " " + ctx.raw("&#x1F600;");
-        ctx.note(br, n, "emoji added as the character reference &#x1F600;");
+        n.textContent = n.textContent + " 👨‍💻";
+        ctx.note(br, n, "emoji sequence with a zero-width joiner added to the last name");
       },
     },
     {
       id: "BR-046", scenario: "01-014", area: "CryptoUsers Validation", outcome: "Temp 20",
-      what: "CARF702/OECD0 submission without a CryptoUsers element",
-      how: "RCASP DocTypeIndic is set to OECD0 (CorrDocRefId removed) and every CryptoUsers record is removed.",
-      modes: CD, group: "rcaspdoc", removesRecords: true, assumed: true,
+      what: "CARF702/OECD0 submission without CryptoUsers",
+      how: "The RCASP is a valid resend (OECD0, previous RCASP DocRefId, no CorrDocRefId) and every CryptoUsers record is removed.",
+      modes: CD, group: "rcaspdoc", removesRecords: true,
       file(ctx, br) {
-        need(ctx.rcasp, "BR-046 needs an RCASP.");
-        setDocType(ctx.rcasp, "OECD0");
-        removeCorr(ctx.rcasp);
-        ctx.note(br, stfChild(ctx.rcasp, "DocTypeIndic"), "RCASP set to OECD0 and all CryptoUsers removed");
+        resendRcasp(ctx, br, need(ctx.prevRcaspDocRefId, "BR-046: the previous RCASP has no DocRefId."), false,
+          "RCASP is OECD0 (resend) and all CryptoUsers are removed");
         ctx.noRecords = true;
       },
     },
@@ -923,7 +927,7 @@
       modes: ALL, group: "nexus",
       file(ctx, br) {
         const n = need(child(ctx.rcasp, CARF_NS, "Nexus"), "BR-047: the RCASP has no Nexus.");
-        n.parentNode.insertBefore(ctx.comment(br, "Nexus element removed (was " + n.textContent.trim() + ")", n), n);
+        ctx.noteBefore(br, n, "Nexus element removed (was " + n.textContent.trim() + ")");
         n.parentNode.removeChild(n);
       },
     },
@@ -936,18 +940,16 @@
         const n = need(child(ctx.rcasp, CARF_NS, "Nexus"), "BR-048: the RCASP has no Nexus.");
         const old = n.textContent.trim();
         n.textContent = "CARF906";
-        ctx.note(br, n, "Nexus changed from " + old + " to CARF906 (not allowed)");
+        ctx.note(br, n, "Nexus changed from " + old + " to CARF906");
       },
     },
   ];
-  const BR_BY_ID = new Map(BR_RULES.map((r) => [r.id, r]));
 
   // Check a selection for a given mode; returns rules in list order.
   function resolveBRs(ids, mode) {
     const picked = BR_RULES.filter((r) => (ids || []).includes(r.id));
     const groups = {};
     for (const r of picked) {
-      if (r.needsInfo) throw new Error(r.id + " can't be generated yet: " + r.how);
       if (!r.modes.includes(mode)) throw new Error(r.id + " isn't available for a " + mode + ".");
       if (r.group) {
         if (groups[r.group]) throw new Error(groups[r.group] + " and " + r.id + " change the same thing; pick one.");
@@ -955,28 +957,39 @@
       }
     }
     const remover = picked.find((r) => r.removesRecords);
-    const needsRec = picked.find((r) => r.first || r.every && !r.file);
+    const needsRec = picked.find((r) => r.first);
     if (remover && needsRec) throw new Error(remover.id + " removes the CryptoUsers, so it can't be combined with " + needsRec.id + ".");
     return picked;
   }
 
+  // Note text must not itself contain anything on the threat-scan list.
+  const safeNote = (s) => s.replace(/[<>"'&]/g, "").replace(/-{2,}/g, "-").replace(/\/\*/g, "/ *");
+
   function makeContext(base) {
     const ctx = Object.assign({
-      fileNotes: [], bodyNotes: [], extraRecords: [], extraBodies: [], after: [],
-      rawMap: new Map(), doctype: "", noRecords: false, filenameSuffix: "", skipFirstCorrection: false,
+      fileNotes: [], bodyNotes: [], extraRecords: [], extraBodies: [], after: [], changes: [],
+      noRecords: false, filenameSuffix: "", comments: true, params: {},
     }, base);
-    const clean = (s) => " " + s.replace(/-{2,}/g, "-") + " ";
-    ctx.commentText = (br, text) => clean(br.id + " (" + br.outcome + "): " + text);
-    ctx.comment = (br, text, near) => (near ? near.ownerDocument : ctx.doc).createComment(ctx.commentText(br, text));
-    ctx.note = (br, el, text) => el.parentNode.insertBefore(ctx.comment(br, text, el), el.nextSibling);
-    ctx.fileNote = (br, text) => ctx.fileNotes.push(ctx.commentText(br, text));
-    ctx.raw = (s) => { const k = "" + ctx.rawMap.size + ""; ctx.rawMap.set(k, s); return k; };
-    ctx.applyRaw = (str) => { for (const [k, v] of ctx.rawMap) str = str.split(k).join(v); return str; };
+    const text = (br, t) => " " + safeNote(br.id + " (" + br.outcome + "): " + t) + " ";
+    const record = (br, t) => ctx.changes.push({ id: br.id, outcome: br.outcome, text: safeNote(t) });
+    const make = (near, br, t) => (near ? near.ownerDocument : ctx.doc).createComment(text(br, t));
+    ctx.note = (br, el, t) => { record(br, t); if (ctx.comments) el.parentNode.insertBefore(make(el, br, t), el.nextSibling); };
+    ctx.noteBefore = (br, el, t) => { record(br, t); if (ctx.comments) el.parentNode.insertBefore(make(el, br, t), el); };
+    ctx.fileNote = (br, t) => { record(br, t); if (ctx.comments) ctx.fileNotes.push(text(br, t)); };
+    ctx.bodyNote = (br, t) => { record(br, t); if (ctx.comments) ctx.bodyNotes.push(text(br, t)); };
     return ctx;
   }
 
   const runEvery = (ctx, el) => { for (const br of ctx.brs) if (br.every) br.every(ctx, br, el); };
   const runFirst = (ctx, el) => { for (const br of ctx.brs) if (br.first) br.first(ctx, br, el); };
+
+  // Run the prepare phase: returns settings for the sending entity,
+  // reporting period and MessageRefId.
+  function prepare(rules, s, info) {
+    const orig = { entity: s.entity, period: s.period };
+    for (const br of rules) if (br.prepare) br.prepare(s, info);
+    return orig;
+  }
 
   // ------------------------------------------------------------
   // Assemble and stream the output file
@@ -993,7 +1006,7 @@
     for (const br of ctx.brs) if (br.file) br.file(ctx, br);
     for (const fn of ctx.after) fn();
 
-    if (ctx.brs.length) {
+    if (ctx.brs.length && ctx.comments) {
       ctx.fileNotes.unshift(" TESTING MODE: business-rule triggers applied: " +
         ctx.brs.map((b) => b.id).join(", ") + ". This file is meant to fail. ");
     }
@@ -1001,7 +1014,7 @@
     let tpl = null;
     if (o.templateEl && o.fill && !ctx.noRecords) {
       runEvery(ctx, o.templateEl);
-      tpl = compileTemplate(ctx.applyRaw(prettify(toXml(o.templateEl), 2)));
+      tpl = compileTemplate(prettify(toXml(o.templateEl), 2));
     }
 
     const root = ctx.root;
@@ -1009,14 +1022,13 @@
     const prefix =
       XML_DECL +
       ctx.fileNotes.map((t) => "\n<!--" + t + "-->").join("") +
-      (ctx.doctype ? "\n" + ctx.doctype : "") +
-      ctx.applyRaw(prettify(
+      prettify(
         openTag(root) + toXml(ctx.header) + openTag(body) +
         ctx.bodyNotes.map((t) => "<!--" + t + "-->").join("") +
-        (ctx.rcasp ? toXml(ctx.rcasp) : ""), 0));
+        (ctx.rcasp ? toXml(ctx.rcasp) : ""), 0);
     const suffix =
       prettify("</" + body.nodeName + ">", 2) +
-      ctx.extraBodies.map((b) => ctx.applyRaw(prettify(toXml(b), 1))).join("") +
+      ctx.extraBodies.map((b) => prettify(toXml(b), 1)).join("") +
       prettify("</" + root.nodeName + ">", 1) + "\n";
 
     const parts = [prefix];
@@ -1041,7 +1053,6 @@
         } else {
           xml = prettify(toXml(el), 2);
         }
-        if (ctx.rawMap.size) xml = ctx.applyRaw(xml);
         const n = byteLen(xml);
         // Never add a partial record; record 1 is always kept for new submissions.
         if (target !== null && size + n > target && !(i === 1 && o.forceFirst)) break;
@@ -1064,46 +1075,53 @@
         }
       }
 
-      if (real === 0 && ctx.brs.some((b) => b.first || b.every)) {
+      if (real === 0 && ctx.brs.some((b) => b.first)) {
         throw new Error("The selected BR rules need at least one CryptoUser, but none fitted in the file.");
       }
     }
     parts.push(batch.join(""), suffix);
 
     const blob = new Blob(parts, { type: "application/xml" });
-    const finalRef = (child(ctx.header, CARF_NS, "MessageRefId") || { textContent: ctx.ref }).textContent.trim();
-    return { blob, real, padded, extra, finalRef, filename: finalRef + ctx.filenameSuffix + ".xml" };
+    return { blob, real, padded, extra, filename: ctx.ref + ctx.filenameSuffix + ".xml" };
   }
 
   function brSummary(ctx, notes, summary) {
     if (!ctx.brs.length) return;
     summary.push(["BR triggers", ctx.brs.map((b) => b.id).join(", ")]);
     notes.push("Testing mode: " + ctx.brs.length + " business-rule trigger" + (ctx.brs.length === 1 ? "" : "s") +
-      " applied (" + ctx.brs.map((b) => b.id + " → " + b.outcome).join(", ") +
-      "). Each change has an XML comment next to the tag it changed.");
+      " applied (" + ctx.brs.map((b) => b.id + " → " + b.outcome).join(", ") + ")." +
+      (ctx.comments
+        ? " Each change has an XML comment next to the tag it changed. Comments contain a double dash, which may also trigger BR50005."
+        : " Notes were not written into the file; see the list of changes below."));
   }
 
   // ------------------------------------------------------------
   // NEW SUBMISSION (CARF701 / OECD1)
   // ------------------------------------------------------------
 
-  async function generateNew({ sendingEntity, fileSize, verify = true, brs = [], lastRef = null, onProgress = () => {} }) {
-    const entity = (sendingEntity || "").trim();
-    if (!entity) throw new Error("Sending entity cannot be blank");
-    if (entity.length > 200) throw new Error("Sending entity exceeds 200 characters");
-    if (!/^[A-Za-z0-9_-]+$/.test(entity)) throw new Error("Sending entity must contain only letters, digits, _ or -");
+  async function generateNew({
+    sendingEntity, fileSize, verify = true, brs = [], params = {}, comments = true, lastRef = null, onProgress = () => {},
+  }) {
+    const entityIn = (sendingEntity || "").trim();
+    if (!entityIn) throw new Error("Sending entity cannot be blank");
+    if (entityIn.length > 200) throw new Error("Sending entity exceeds 200 characters");
+    if (!/^[A-Za-z0-9_-]+$/.test(entityIn)) throw new Error("Sending entity must contain only letters, digits, _ or -");
 
     const target = parseSize(fileSize);
     const rules = resolveBRs(brs, "new");
-    const ref = "GB2026GB-" + entity + "-" + uniqueHex(12);
 
-    const doc = parseXmlText(newSkeleton(entity, ref), "Skeleton");
+    const s = { entity: entityIn, period: "2026-12-31", ref: null, refCountry: null, docExtra: "" };
+    const orig = prepare(rules, s, { mode: "new", prevRef: null, lastRef, params });
+    const ref = s.ref || (s.refCountry || "GB") + yearOf(s.period) + "GB-" + s.entity + "-" + uniqueHex(12);
+    const docBase = ref + s.docExtra;
+
+    const doc = parseXmlText(newSkeleton(s.entity, s.period, ref, docBase), "Skeleton");
     const root = doc.documentElement;
     const body = child(root, CARF_NS, "CARFBody");
     const first = child(body, CARF_NS, "CryptoUsers");
 
     const ctx = makeContext({
-      mode: "new", brs: rules, doc, root, body, ref, lastRef,
+      mode: "new", brs: rules, doc, root, body, ref, docBase, lastRef, params, comments, orig, settings: s,
       header: child(root, CARF_NS, "MessageSpec"),
       rcasp: child(body, CARF_NS, "RCASP"),
     });
@@ -1112,7 +1130,7 @@
       target, onProgress,
       count: 1,
       get: () => first,
-      templateEl: parseRecord(cryptoUserXml("@@N6@@", "@@N10@@", ref)),
+      templateEl: parseRecord(cryptoUserXml("@@N6@@", "@@N10@@", docBase)),
       values: (k, i) => ({ N6: pad(i, 6), N10: pad(i, 10) }),
       fill: target !== null,
       forceFirst: true,
@@ -1126,10 +1144,10 @@
       notes.push("Target size is smaller than a minimal file, so one CryptoUser was still included.");
     }
     const summary = [
-      ["Sending entity", entity],
-      ["MessageRefId", out.finalRef],
-      ["MessageTypeIndic", "CARF701"],
-      ["DocTypeIndic", "OECD1"],
+      ["Sending entity", s.entity],
+      ["MessageRefId", ref],
+      ["MessageTypeIndic", child(ctx.header, CARF_NS, "MessageTypeIndic").textContent],
+      ["ReportingPeriod", s.period],
       ["CryptoUsers", records.toLocaleString()],
       ["File size", (out.blob.size / 1e6).toFixed(3) + " MB"],
       ...(target !== null ? [["Target difference", (target - out.blob.size).toLocaleString() + " bytes"]] : []),
@@ -1138,14 +1156,9 @@
     brSummary(ctx, notes, summary);
 
     return {
-      blob: out.blob,
-      records,
-      messageRef: out.finalRef,
-      testing: rules.length > 0,
-      filename: out.filename,
-      title: "CARF XML generated",
-      summary,
-      notes,
+      blob: out.blob, records, messageRef: ref, testing: rules.length > 0, changes: ctx.changes,
+      filename: out.filename, title: "CARF XML generated", summary, notes,
+      docType: "OECD1",
     };
   }
 
@@ -1156,16 +1169,18 @@
   // Template for testing-mode padding records, with @@N6@@ / @@N8@@ /
   // @@CORR@@ markers. Based on the first real record so it matches the
   // source structure; falls back to the standard synthetic record.
-  function buildPadTemplate(base, ref, newType, isCorrection) {
+  function buildPadTemplate(base, docBase, newType, isCorrection) {
     if (!base) base = parseRecord(cryptoUserXml("000001", "0000000001", "TEMPLATE"));
     const u = base.cloneNode(true);
     if (isCorrection) applyTestCorrections(u, "@@N6@@", false);
-    updateDocSpec(u, ref, "USER@@N8@@", newType);
+    updateDocSpec(u, docBase, "USER@@N8@@", newType);
     child(docSpec(u), STF_NS, "CorrDocRefId").textContent = "@@CORR@@";
     return u;
   }
 
-  async function generateFromPrevious(mode, { file, fileSize, verify = true, padToSize = false, brs = [], lastRef = null, onProgress = () => {} }) {
+  async function generateFromPrevious(mode, {
+    file, fileSize, verify = true, padToSize = false, brs = [], params = {}, comments = true, lastRef = null, onProgress = () => {},
+  }) {
     const isCorrection = mode === "correction";
     const newType = isCorrection ? "OECD2" : "OECD3";
     const target = parseSize(fileSize);
@@ -1195,18 +1210,23 @@
       const e = el && child(child(el, CARF_NS, "DocSpec"), STF_NS, local);
       return e ? e.textContent.trim() : null;
     };
+    const textOf = (local, fallback) => {
+      const e = child(prevHeader, CARF_NS, local);
+      return e && e.textContent.trim() ? e.textContent.trim() : fallback;
+    };
 
-    // New MessageRefId
-    const m = /^([A-Z]{2}\d{4}[A-Z]{2})-/.exec(prevRef);
-    const refPrefix = m
-      ? m[1]
-      : required(prevHeader, CARF_NS, "TransmittingCountry").textContent.trim() +
-        period.slice(0, 4) +
-        required(prevHeader, CARF_NS, "ReceivingCountry").textContent.trim();
-    const ref = refPrefix + "-" + sendingEntity + "-" + uniqueHex(16);
+    // References: MessageRefId = <Transmitting><Year><Receiving>-<SendingEntityIN>-<unique>
+    const s = { entity: sendingEntity, period, ref: null, refCountry: null, docExtra: "" };
+    const orig = prepare(rules, s, { mode, prevRef, lastRef, params });
+    const ref = s.ref ||
+      (s.refCountry || textOf("TransmittingCountry", "GB")) + yearOf(s.period) + textOf("ReceivingCountry", "GB") +
+      "-" + s.entity + "-" + uniqueHex(16);
+    const docBase = ref + s.docExtra;
 
     // Header
     const header = prevHeader.cloneNode(true);
+    required(header, CARF_NS, "SendingEntityIN").textContent = s.entity;
+    required(header, CARF_NS, "ReportingPeriod").textContent = s.period;
     required(header, CARF_NS, "MessageRefId").textContent = ref;
     required(header, CARF_NS, "MessageTypeIndic").textContent = "CARF702";
     required(header, CARF_NS, "Timestamp").textContent = utcStamp() + "Z";
@@ -1216,11 +1236,12 @@
     if (isCorrection && !applyTestCorrections(rcasp, 1, true)) {
       throw new Error("Could not change RCASP name. Check the source XML structure.");
     }
-    updateDocSpec(rcasp, ref, "RCASP000001", newType);
+    updateDocSpec(rcasp, docBase, "RCASP000001", newType);
 
     const ctx = makeContext({
-      mode, brs: rules, doc, root, body: prevBody, header, rcasp, ref, prevRef, lastRef,
+      mode, brs: rules, doc, root, body: prevBody, header, rcasp, ref, docBase, prevRef, lastRef, params, comments, orig, settings: s,
       prevRcaspDocRefId: dsText(prevRcasp, "DocRefId"),
+      prevRcaspCorr: dsText(prevRcasp, "CorrDocRefId"),
       prevFirstCorr: dsText(prevUsers[0], "CorrDocRefId"),
       prevSecondDocRefId: dsText(prevUsers[1], "DocRefId"),
     });
@@ -1231,14 +1252,13 @@
       count: prevUsers.length,
       get: (i) => {
         const user = prevUsers[i - 1].cloneNode(true);
-        const skip = i === 1 && ctx.skipFirstCorrection;
-        if (isCorrection && !skip && !applyTestCorrections(user, i, false)) {
+        if (isCorrection && !applyTestCorrections(user, i, false)) {
           throw new Error("Could not change CryptoUser " + i + ". Check its name/transaction structure.");
         }
-        updateDocSpec(user, ref, "USER" + pad(i, 8), newType);
+        updateDocSpec(user, docBase, "USER" + pad(i, 8), newType);
         return user;
       },
-      templateEl: fill ? buildPadTemplate(prevUsers[0], ref, newType, isCorrection) : null,
+      templateEl: fill ? buildPadTemplate(prevUsers[0], docBase, newType, isCorrection) : null,
       values: (k, i) => ({ N6: pad(i, 6), N8: pad(i, 8), CORR: escText(prevRef) + "-TESTPAD" + pad(k, 8) }),
       fill,
       fillIsPadding: true,
@@ -1271,12 +1291,12 @@
 
     const verb = isCorrection ? "Corrected" : "Deleted";
     const summary = [
-      ["Sending entity", sendingEntity],
+      ["Sending entity", s.entity],
       ["Previous message", prevRef],
-      ["New MessageRefId", out.finalRef],
-      ["MessageTypeIndic", "CARF702"],
-      ["DocTypeIndic", newType],
-      ["RCASP " + verb.toLowerCase(), ctx.rcasp ? "YES" : "NO (removed)"],
+      ["New MessageRefId", ref],
+      ["MessageTypeIndic", child(header, CARF_NS, "MessageTypeIndic").textContent],
+      ["ReportingPeriod", s.period],
+      ["RCASP DocTypeIndic", ctx.rcasp ? stfChild(ctx.rcasp, "DocTypeIndic").textContent : "removed"],
       ["Available CryptoUsers", prevUsers.length.toLocaleString()],
       [verb + " CryptoUsers", (ctx.noRecords ? 0 : done).toLocaleString()],
       ...(padToSize ? [["Made-up CryptoUsers (testing)", out.padded.toLocaleString()]] : []),
@@ -1289,12 +1309,14 @@
     return {
       blob: out.blob,
       records: ctx.noRecords ? 0 : done + out.padded + out.extra,
-      messageRef: out.finalRef,
+      messageRef: ref,
       testing: out.padded > 0 || rules.length > 0,
+      changes: ctx.changes,
       filename: out.filename,
       title: "CARF " + what + " XML generated",
       summary,
       notes,
+      docType: newType,
     };
   }
 
@@ -1302,8 +1324,8 @@
     parseSize,
     formatBytes,
     inspectFile,
-    BR_RULES: BR_RULES.map(({ id, scenario, area, outcome, what, how, modes, group, assumed, needsInfo, removesRecords }) =>
-      ({ id, scenario, area, outcome, what, how, modes, group, assumed: !!assumed, needsInfo: !!needsInfo, removesRecords: !!removesRecords })),
+    BR_RULES: BR_RULES.map(({ id, scenario, area, outcome, what, how, modes, group, assumed, removesRecords, param }) =>
+      ({ id, scenario, area, outcome, what, how, modes, group, assumed: !!assumed, removesRecords: !!removesRecords, param: param || null })),
     generateNew,
     generateCorrection: (opts) => generateFromPrevious("correction", opts),
     generateDeletion: (opts) => generateFromPrevious("deletion", opts),
