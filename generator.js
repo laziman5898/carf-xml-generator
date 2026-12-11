@@ -385,6 +385,15 @@
     return null;
   }
   const rcaspParty = (ctx) => path(ctx.rcasp, "RCASP_ID", "Entity") || path(ctx.rcasp, "RCASP_ID", "Individual");
+  // Insert an identifier element straight after the party's last ResCountryCode/TIN/IN, per the schema order.
+  const insertAfterIds = (party, el) => {
+    let last = null;
+    for (let n = party.firstElementChild; n; n = n.nextElementSibling) {
+      if (n.namespaceURI === CARF_NS && ["ResCountryCode", "TIN", "IN"].includes(n.localName)) last = n;
+    }
+    party.insertBefore(el, last ? last.nextSibling : party.firstChild);
+    return el;
+  };
   const rcaspTin = (ctx, br) => need(child(rcaspParty(ctx), CARF_NS, "TIN"), br.id + ": the RCASP has no TIN.");
   const headerEl = (ctx, local) => need(child(ctx.header, CARF_NS, local), "MessageSpec has no " + local);
   const yearOf = (period) => parseInt(String(period).slice(0, 4), 10);
@@ -575,8 +584,8 @@
     {
       id: "BR-015", scenario: "01-008", area: "Controlling Person", outcome: "BR60002",
       what: "ControllingPerson present for an Individual CryptoUser",
-      how: "A ControllingPerson (copy of the user's Individual details) is added after UserID on the first CryptoUser, who is an Individual.",
-      modes: ALL, assumed: true,
+      how: "A ControllingPerson (copy of the user's Individual details, CtrlgPersonType CARF801) is added after UserID on the first CryptoUser, who is an Individual.",
+      modes: ALL,
       first(ctx, br, el) {
         const ind = need(userIndividual(el), "BR-015: the first CryptoUser is not an Individual.");
         const uid = child(el, CARF_NS, "UserID");
@@ -584,6 +593,7 @@
         const cpInd = ind.cloneNode(true);
         stripComments(cpInd);
         cp.appendChild(cpInd);
+        cp.appendChild(mkCarf(el, "CtrlgPersonType", "CARF801"));
         el.insertBefore(cp, uid.nextSibling);
         ctx.note(br, cp, "ControllingPerson added although the CryptoUser is an Individual");
       },
@@ -649,13 +659,13 @@
     },
     {
       id: "BR-022", scenario: "01-008", area: "TIN Validation (Individual)", outcome: "Temp 12",
-      what: "Invalid individual TIN: issuedBy missing",
-      how: "The issuedBy attribute is removed from the first CryptoUser's (Individual) TIN, which is not NOTIN. Also breaks Temp 9.",
-      modes: ALL, group: "tinUser",
+      what: "Invalid individual IIN: issuedBy missing",
+      how: "An IIN element (value IIN0000000001, not NOTIN) with no issuedBy attribute is added after the TIN of the first CryptoUser, who is an Individual.",
+      modes: ALL,
       first(ctx, br, el) {
-        const t = need(path(el, "UserID", "Individual", "TIN"), "BR-022: the first CryptoUser is not an Individual with a TIN.");
-        t.removeAttribute("issuedBy");
-        ctx.note(br, t, "issuedBy removed from an individual TIN that is not NOTIN");
+        const ind = need(userIndividual(el), "BR-022: the first CryptoUser is not an Individual.");
+        const iin = insertAfterIds(ind, mkCarf(el, "IIN", "IIN0000000001"));
+        ctx.note(br, iin, "IIN is not NOTIN but has no issuedBy");
       },
     },
     {
@@ -666,17 +676,6 @@
       file(ctx, br) {
         resendRcasp(ctx, br, need(ctx.prevRcaspDocRefId, "BR-023: the previous RCASP has no DocRefId."), true,
           "RCASP is OECD0 (resend) but has a CorrDocRefId");
-      },
-    },
-    {
-      id: "BR-024", scenario: "01-008", area: "Mandatory Entity", outcome: "Temp 14",
-      what: "RCASP and Crypto User absent",
-      how: "The RCASP and every CryptoUsers record are removed, leaving an empty CARFBody. Note: Temp 14 is marked DROPPED in the rules, and this will probably fail schema (50007).",
-      modes: ALL, group: "records", removesRecords: true, assumed: true,
-      file(ctx, br) {
-        ctx.bodyNote(br, "RCASP and all CryptoUsers removed");
-        ctx.rcasp = null;
-        ctx.noRecords = true;
       },
     },
     {
@@ -852,29 +851,28 @@
       },
     },
     {
-      id: "BR-041", scenario: "01-008", area: "TIN Validation (INType)", outcome: "Temp 10",
-      what: "TIN missing mandatory issuedBy or INType",
-      how: "The RCASP's TIN gets INType=\"LEI\" and loses issuedBy (both are required when the value is not NOTIN). Also breaks Temp 9.",
-      modes: ALL, group: "tinRcasp", assumed: true,
+      id: "BR-041", scenario: "01-008", area: "IN Validation (INType)", outcome: "Temp 10",
+      what: "IN missing mandatory issuedBy or INType",
+      how: "An IN element (value IN0000000001, not NOTIN) with neither issuedBy nor INType is added after the RCASP Entity's TIN.",
+      modes: ALL, group: "in",
       file(ctx, br) {
-        const t = rcaspTin(ctx, br);
-        t.removeAttribute("issuedBy");
-        t.setAttribute("INType", "LEI");
-        ctx.note(br, t, "INType present but issuedBy missing on a TIN that is not NOTIN");
+        const ent = need(path(ctx.rcasp, "RCASP_ID", "Entity"), "BR-041: the RCASP is not an Entity.");
+        const inEl = insertAfterIds(ent, mkCarf(ent, "IN", "IN0000000001"));
+        ctx.note(br, inEl, "IN is not NOTIN but has no issuedBy or INType");
       },
     },
     {
-      id: "BR-042", scenario: "01-008", area: "TIN Validation (INType)", outcome: "Temp 11",
-      what: "TIN is NOTIN and INType is not Other",
-      how: "The RCASP's TIN is set to NOTIN with INType=\"LEI\" (unknown=\"true\", no issuedBy, so the NOTIN rules are met).",
-      modes: ALL, group: "tinRcasp", assumed: true,
+      id: "BR-042", scenario: "01-008", area: "IN Validation (INType)", outcome: "Temp 11",
+      what: "IN is NOTIN and INType is not Other",
+      how: "An IN element with value NOTIN, issuedBy=\"GB\" and INType=\"LEI\" is added after the RCASP Entity's TIN.",
+      modes: ALL, group: "in",
       file(ctx, br) {
-        const t = rcaspTin(ctx, br);
-        t.textContent = "NOTIN";
-        t.removeAttribute("issuedBy");
-        t.setAttribute("unknown", "true");
-        t.setAttribute("INType", "LEI");
-        ctx.note(br, t, "TIN is NOTIN with INType LEI instead of Other");
+        const ent = need(path(ctx.rcasp, "RCASP_ID", "Entity"), "BR-042: the RCASP is not an Entity.");
+        const inEl = mkCarf(ent, "IN", "NOTIN");
+        inEl.setAttribute("issuedBy", "GB");
+        inEl.setAttribute("INType", "LEI");
+        insertAfterIds(ent, inEl);
+        ctx.note(br, inEl, "IN is NOTIN with INType LEI instead of Other");
       },
     },
     {
@@ -923,7 +921,7 @@
     {
       id: "BR-047", scenario: "01-014", area: "Nexus Validation", outcome: "Temp 22",
       what: "RCASP without a Nexus element",
-      how: "The RCASP's Nexus element is removed. (May also fail schema if Nexus is mandatory.)",
+      how: "The RCASP's Nexus element is removed.",
       modes: ALL, group: "nexus",
       file(ctx, br) {
         const n = need(child(ctx.rcasp, CARF_NS, "Nexus"), "BR-047: the RCASP has no Nexus.");
