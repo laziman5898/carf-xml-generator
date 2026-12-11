@@ -197,6 +197,33 @@
 
   .site-footer { max-width: 1120px; margin: 0 auto; padding: 0 24px 32px; color: var(--muted); font-size: 12.5px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 
+  /* ---------- Testing mode ---------- */
+  :root { --test: #7a3ff2; --test-soft: #f4effe; --test-line: #ddd0fb; }
+  .top-actions { display: flex; align-items: center; gap: 12px; }
+  .switch { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; font-size: 13px; color: #cfd8ee; }
+  .switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .switch-track { width: 36px; height: 20px; border-radius: 999px; background: rgba(255,255,255,.18); position: relative; transition: background .15s; }
+  .switch-thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+  .switch input:checked + .switch-track { background: var(--test); }
+  .switch input:checked + .switch-track .switch-thumb { transform: translateX(16px); }
+  .switch input:focus-visible + .switch-track { outline: 2px solid #fff; outline-offset: 2px; }
+  body.testing .switch-label { color: #fff; font-weight: 600; }
+  body.testing .topbar { box-shadow: inset 0 -3px 0 var(--test); }
+
+  .test-panel { border: 1px solid var(--test-line); background: var(--test-soft); border-radius: 12px; padding: 14px 16px; margin-bottom: 22px; }
+  .test-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .test-pill { background: var(--test); color: #fff; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; }
+  .test-sub { font-size: 12.5px; color: #5b3aa6; }
+  .test-opt { align-items: flex-start; color: var(--ink-2); font-size: 13px; }
+  .test-opt input { margin-top: 2px; accent-color: var(--test); flex: none; }
+  .test-opt strong { display: block; color: var(--ink); font-size: 13.5px; }
+  .test-opt code { font-family: var(--mono); font-size: 12px; background: #fff; padding: 0 4px; border-radius: 4px; }
+  .test-soon { font-size: 12.5px; color: var(--muted); margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--test-line); }
+  #testNone { margin-top: 0; padding-top: 0; border-top: 0; }
+  .alert.test { background: var(--test-soft); color: #4b2a9a; border: 1px solid var(--test-line); margin: 16px 0 0; }
+  .status.test { color: var(--test); background: var(--test-soft); }
+  .status.test::before { background: var(--test); }
+
   .hidden { display: none !important; }
 
   @media (max-width: 900px) {
@@ -222,10 +249,17 @@
         <div class="brand-sub">Test submissions, corrections &amp; deletions</div>
       </div>
     </div>
-    <span class="badge-local">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-      Runs locally · files never leave your browser
-    </span>
+    <div class="top-actions">
+      <span class="badge-local">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        Runs locally · files never leave your browser
+      </span>
+      <label class="switch" title="Testing mode: deliberately invalid files for testers">
+        <input type="checkbox" id="testMode">
+        <span class="switch-track"><span class="switch-thumb"></span></span>
+        <span class="switch-label">Testing mode</span>
+      </label>
+    </div>
   </div>
 </header>
 
@@ -289,6 +323,26 @@
               <span class="drop-sub" id="dropSub">The CARF701/702 file you want to amend</span>
             </span>
           </label>
+        </div>
+
+        <div class="test-panel hidden" id="testPanel">
+          <div class="test-head">
+            <span class="test-pill">Testing mode</span>
+            <span class="test-sub">Files made here are meant to fail HMRC checks</span>
+          </div>
+          <div id="testOptions">
+            <label class="check test-opt">
+              <input type="checkbox" id="padToSize" checked>
+              <span>
+                <strong>Pad to the target size with made-up records</strong>
+                Once the real records run out, made-up CryptoUsers are added until the file reaches the size you ask for.
+                They copy the structure of a real record, so they should pass schema validation, but their
+                <code>CorrDocRefId</code> points to records that were never submitted, so they fail business rules.
+              </span>
+            </label>
+            <div class="test-soon">Business-rule triggers: coming next</div>
+          </div>
+          <div class="test-soon hidden" id="testNone">No testing options for new submissions yet. Business-rule triggers are coming next.</div>
         </div>
 
         <div class="field">
@@ -426,7 +480,7 @@
     document.querySelectorAll(".modeWord").forEach((w) => { w.textContent = m === "deletion" ? "deletion" : "correction"; });
     hideError();
     clearResult();
-    checkCapacity();
+    applyTesting();
     history.replaceState(null, "", "#" + m);
   }
   document.querySelectorAll(".mode").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
@@ -478,10 +532,14 @@
     let msg = "";
     let target = null;
     try { target = CARF.parseSize($("size").value); } catch (_) {}
+    const padding = padActive();
     if (mode !== "new" && fileInfo && target !== null && target > fileInfo.bytes * 1.2) {
       const what = mode === "correction" ? "correction" : "deletion";
       const n = fileInfo.users;
-      msg = "This file only has " + n.toLocaleString() + " CryptoUser" + (n === 1 ? "" : "s") +
+      if (padding) msg = "Testing mode: this file only has " + n.toLocaleString() + " CryptoUser" + (n === 1 ? "" : "s") +
+        " (" + CARF.formatBytes(fileInfo.bytes) + "), so made-up records will be added to reach " + CARF.formatBytes(target) +
+        ". The " + what + " will fail business-rule checks on purpose.";
+      else msg = "This file only has " + n.toLocaleString() + " CryptoUser" + (n === 1 ? "" : "s") +
         " (" + CARF.formatBytes(fileInfo.bytes) + "), so the " + what + " will be about " +
         CARF.formatBytes(fileInfo.bytes) + ", not " + CARF.formatBytes(target) + ". " +
         "A " + what + " can only include records from the original submission. For a " +
@@ -489,7 +547,33 @@
     }
     $("capacityText").textContent = msg;
     $("capacityWarn").classList.toggle("hidden", !msg);
+    $("capacityWarn").classList.toggle("warn", !padding);
+    $("capacityWarn").classList.toggle("test", padding);
   }
+
+  // ---- Testing mode -------------------------------------------------
+  let testing = false;
+  try { testing = localStorage.getItem("carf.testing") === "1"; } catch (_) {}
+  const padActive = () => testing && mode !== "new" && $("padToSize").checked;
+
+  function applyTesting() {
+    $("testMode").checked = testing;
+    document.body.classList.toggle("testing", testing);
+    $("testPanel").classList.toggle("hidden", !testing);
+    $("testOptions").classList.toggle("hidden", mode === "new");
+    $("testNone").classList.toggle("hidden", mode !== "new");
+    $("sizeInfo").classList.toggle("hidden", mode === "new" || padActive());
+    $("sizeHint").textContent = padActive()
+      ? MODES[mode].sizeHint.replace(/ The size can't exceed.*$/, " Testing mode: made-up records fill any gap.")
+      : MODES[mode].sizeHint;
+    checkCapacity();
+  }
+  $("testMode").addEventListener("change", (e) => {
+    testing = e.target.checked;
+    try { localStorage.setItem("carf.testing", testing ? "1" : "0"); } catch (_) {}
+    applyTesting();
+  });
+  $("padToSize").addEventListener("change", applyTesting);
   $("file").addEventListener("change", (e) => setFile(e.target.files[0]));
   const drop = $("drop");
   ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
@@ -519,6 +603,7 @@
         file: previousFile,
         fileSize: $("size").value,
         verify: $("verify").checked,
+        padToSize: padActive(),
         onProgress: (p) => {
           const pct = Math.min(100, Math.round(p * 100));
           bar.classList.remove("indeterminate");
@@ -544,9 +629,12 @@
     lastUrl = URL.createObjectURL(r.blob);
 
     const get = (k) => (r.summary.find(([key]) => key === k) || [])[1];
-    const records = get("CryptoUsers") || get("Corrected CryptoUsers") || get("Deleted CryptoUsers") || "–";
 
-    $("statRecords").textContent = records;
+    $("statRecords").textContent = r.records.toLocaleString();
+    $("status").textContent = r.testing ? "Generated · test file" : "Generated";
+    $("status").classList.toggle("test", !!r.testing);
+    $("notes").classList.toggle("warn", !r.testing);
+    $("notes").classList.toggle("test", !!r.testing);
     const [num, unit] = CARF.formatBytes(r.blob.size).split(" ");
     $("statSize").innerHTML = num + " <small>" + unit + "</small>";
     $("statType").textContent = get("DocTypeIndic") || "–";

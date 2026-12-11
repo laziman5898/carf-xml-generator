@@ -280,6 +280,7 @@
 
     return {
       blob,
+      records,
       filename: ref + ".xml",
       title: "CARF XML generated",
       summary: [
@@ -300,7 +301,9 @@
   // CORRECTION / DELETION (shared)
   // ------------------------------------------------------------
 
+  // `index` is a number, or a ready-made 6-char label (used for templates).
   function applyTestCorrections(record, index, isRcasp) {
+    const label = typeof index === "string" ? index : pad(index, 6);
     const identity = child(record, CARF_NS, isRcasp ? "RCASP_ID" : "UserID");
     if (!identity) return false;
     let changed = false;
@@ -311,7 +314,7 @@
     if (entity) {
       const name = child(entity, CARF_NS, "Name");
       if (name) {
-        name.textContent = isRcasp ? "Correction Testing Ltd" : "Correction Testing Entity " + pad(index, 6);
+        name.textContent = isRcasp ? "Correction Testing Ltd" : "Correction Testing Entity " + label;
         changed = true;
       }
     }
@@ -322,9 +325,9 @@
         const first = child(name, CARF_NS, "FirstName");
         const last = child(name, CARF_NS, "LastName");
         if (first) { first.textContent = "Correction"; changed = true; }
-        if (last) { last.textContent = isRcasp ? "Testing" : "Testing" + pad(index, 6); changed = true; }
+        if (last) { last.textContent = isRcasp ? "Testing" : "Testing" + label; changed = true; }
         if (!first && !last) {
-          name.textContent = isRcasp ? "Correction Testing" : "Correction Testing " + pad(index, 6);
+          name.textContent = isRcasp ? "Correction Testing" : "Correction Testing " + label;
           changed = true;
         }
       }
@@ -369,7 +372,25 @@
     ds.appendChild(corr);
   }
 
-  async function generateFromPrevious(mode, { file, fileSize, verify = true, onProgress = () => {} }) {
+  // Template for testing-mode padding records, with @@N6@@ / @@N8@@ /
+  // @@CORR@@ markers. Based on the first real record so it matches the
+  // source structure; falls back to the standard synthetic record.
+  function buildPadTemplate(base, ref, newType, isCorrection) {
+    if (!base) {
+      const wrapped =
+        '<carf:W xmlns:carf="' + CARF_NS + '" xmlns:stf="' + STF_NS + '">' +
+        cryptoUserXml("000001", "0000000001", "TEMPLATE") + "</carf:W>";
+      base = parseXmlText(wrapped, "Template").documentElement.firstElementChild;
+    }
+    const u = base.cloneNode(true);
+    if (isCorrection) applyTestCorrections(u, "@@N6@@", false);
+    updateDocSpec(u, ref, "USER@@N8@@", newType);
+    const ds = child(u, CARF_NS, "DocSpec");
+    child(ds, STF_NS, "CorrDocRefId").textContent = "@@CORR@@";
+    return compileTemplate(prettify(toXml(u), 2));
+  }
+
+  async function generateFromPrevious(mode, { file, fileSize, verify = true, padToSize = false, onProgress = () => {} }) {
     const isCorrection = mode === "correction";
     const newType = isCorrection ? "OECD2" : "OECD3";
     const target = parseSize(fileSize);
@@ -443,8 +464,36 @@
       if (batch.length >= 500) {
         parts.push(batch.join(""));
         batch = [];
-        onProgress(done / prevUsers.length);
+        onProgress(target !== null && padToSize ? size / target : done / prevUsers.length);
         await tick();
+      }
+    }
+
+    // TESTING MODE: once the real records run out, top up to the target
+    // size with made-up records. Each one copies the structure of a real
+    // record (so it stays schema-valid) but its CorrDocRefId points at a
+    // DocRefId that was never submitted, so it fails business rules.
+    let padded = 0;
+    if (padToSize && target !== null && done === prevUsers.length) {
+      const tpl = buildPadTemplate(prevUsers[0], ref, newType, isCorrection);
+      for (let k = 1; ; k++) {
+        const index = prevUsers.length + k;
+        const xml = fillTemplate(tpl, {
+          N6: pad(index, 6),
+          N8: pad(index, 8),
+          CORR: escText(prevRef) + "-TESTPAD" + pad(k, 8),
+        });
+        const n = byteLen(xml);
+        if (size + n > target) break;
+        batch.push(xml);
+        size += n;
+        padded++;
+        if (batch.length >= 2000) {
+          parts.push(batch.join(""));
+          batch = [];
+          onProgress(size / target);
+          await tick();
+        }
       }
     }
     parts.push(batch.join(""), suffix);
@@ -457,7 +506,13 @@
     if (verify) await verifyBlob(blob);
 
     const notes = [];
-    if (target !== null && done === prevUsers.length && target - blob.size > 1000) {
+    if (padded > 0) {
+      notes.push(
+        "Testing mode: " + padded.toLocaleString() + " made-up CryptoUsers were added after the " +
+        done.toLocaleString() + " real one" + (done === 1 ? "" : "s") + " to reach " + formatBytes(target) +
+        ". Their CorrDocRefIds (ending -TESTPAD########) don't exist, so this file is meant to fail business-rule checks."
+      );
+    } else if (target !== null && done === prevUsers.length && target - blob.size > 1000) {
       const what = isCorrection ? "correction" : "deletion";
       const n = prevUsers.length;
       notes.push(
@@ -471,6 +526,8 @@
     const verb = isCorrection ? "Corrected" : "Deleted";
     return {
       blob,
+      records: done + padded,
+      testing: padded > 0,
       filename: ref + ".xml",
       title: "CARF " + (isCorrection ? "correction" : "deletion") + " XML generated",
       summary: [
@@ -482,6 +539,7 @@
         ["RCASP " + verb.toLowerCase(), "YES"],
         ["Available CryptoUsers", prevUsers.length.toLocaleString()],
         [verb + " CryptoUsers", done.toLocaleString()],
+        ...(padToSize ? [["Made-up CryptoUsers (testing)", padded.toLocaleString()]] : []),
         ["File size", (blob.size / 1e6).toFixed(3) + " MB"],
         ...(target !== null ? [["Target difference", (target - blob.size).toLocaleString() + " bytes"]] : []),
         ["XML well-formedness", verify ? "PASSED" : "skipped"],

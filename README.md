@@ -15,6 +15,13 @@ A static web page that generates CARF test XML. Everything runs in the browser: 
 
 > **Correction / deletion size is limited by the previous file.** They can only include records that were in the original submission. A Default new submission has 1 CryptoUser (~3 KB), so a correction made from it is ~3 KB even if you ask for 25 MB. For a 25 MB correction or deletion, start from a new submission of at least 25 MB. The page shows the record count of the uploaded file and warns you before generating.
 
+## Testing mode
+
+Switch on **Testing mode** (top right) to make files that are meant to fail HMRC checks. The setting is remembered between visits.
+
+- **Pad to the target size with made-up records** (Correction / Deletion): once the real records run out, made-up CryptoUsers are added until the file reaches the requested size, so you can get a 25 MB correction from a 1-record file. Each made-up record copies the structure of the first real record (so it should pass schema validation), but its `CorrDocRefId` is `<previous MessageRefId>-TESTPAD########`, which was never submitted, so it fails business rules.
+- Business-rule triggers: coming next.
+
 Output is pretty-printed (2-space indent). If the site looks out of date, press Ctrl+F5.
 
 After generating, **Use as previous file** feeds the result straight into the next step (New → Correction → Deletion).
