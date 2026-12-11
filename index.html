@@ -219,7 +219,62 @@
   .test-opt strong { display: block; color: var(--ink); font-size: 13.5px; }
   .test-opt code { font-family: var(--mono); font-size: 12px; background: #fff; padding: 0 4px; border-radius: 4px; }
   .test-soon { font-size: 12.5px; color: var(--muted); margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--test-line); }
-  #testNone { margin-top: 0; padding-top: 0; border-top: 0; }
+  .br-section { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--test-line); }
+  #testOptions.hidden + .br-section { margin-top: 0; padding-top: 0; border-top: 0; }
+  .br-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .br-head strong { font-size: 13.5px; }
+  .br-sub { font-size: 12.5px; color: var(--muted); }
+  .btn.small { padding: 7px 14px; font-size: 13px; border-radius: 8px; }
+  .btn.test-btn { background: var(--test); box-shadow: none; }
+  .btn.test-btn:hover { background: #6430d6; }
+  .br-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .br-chips:empty { display: none; }
+  .br-chip { display: inline-flex; align-items: center; gap: 6px; background: #fff; border: 1px solid var(--test-line); border-radius: 7px; padding: 3px 4px 3px 9px; font-size: 12.5px; }
+  .br-chip b { font-family: var(--mono); font-weight: 600; color: var(--test); }
+  .br-chip.off { opacity: .5; text-decoration: line-through; }
+  .br-chip button { border: 0; background: transparent; cursor: pointer; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 4px; }
+  .br-chip button:hover { background: var(--test-soft); color: var(--test); }
+
+  /* ---------- BR pop-up ---------- */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(13, 27, 51, .55); display: grid; place-items: center; padding: 24px; z-index: 50; animation: fade .12s ease-out; }
+  @keyframes fade { from { opacity: 0; } }
+  .modal { background: var(--surface); border-radius: 16px; width: min(980px, 100%); max-height: calc(100vh - 48px); display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(13, 27, 51, .35); overflow: hidden; }
+  .modal-head { padding: 18px 22px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+  .modal-head h3 { margin: 0; font-size: 17px; }
+  .modal-head p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+  .icon-btn { border: 0; background: var(--bg); width: 32px; height: 32px; border-radius: 8px; cursor: pointer; color: var(--ink-2); font-size: 18px; flex: none; }
+  .icon-btn:hover { background: var(--line); }
+  .modal-tools { padding: 12px 22px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .modal-tools .input { flex: 1; min-width: 200px; padding: 8px 12px; font-family: inherit; font-size: 14px; }
+  .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .modal-list { overflow-y: auto; padding: 6px 0; }
+  .br-row { display: grid; grid-template-columns: 22px 92px 1fr; gap: 4px 12px; padding: 11px 22px; border-bottom: 1px solid #f0f2f6; cursor: pointer; align-items: start; }
+  .br-row:hover { background: #fafbfd; }
+  .br-row.on { background: var(--test-soft); }
+  .br-row.disabled { cursor: not-allowed; opacity: .5; }
+  .br-row input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--test); }
+  .br-id { font-family: var(--mono); font-weight: 700; font-size: 13px; }
+  .br-scn { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .br-line { font-size: 13.5px; }
+  .br-line .name { font-weight: 600; }
+  .br-line .what { color: var(--ink-2); }
+  .br-how { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .br-how b { color: var(--ink-2); font-weight: 600; }
+  .tags { display: inline-flex; gap: 5px; flex-wrap: wrap; margin-left: 6px; vertical-align: 1px; }
+  .tag { font-size: 10.5px; font-weight: 700; letter-spacing: .02em; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+  .tag.code { background: #fdecec; color: #b42318; font-family: var(--mono); }
+  .tag.mode { background: #eaf0fe; color: var(--accent-2); }
+  .tag.assumed { background: #fff3da; color: #8a5a00; }
+  .tag.info { background: #eceef3; color: var(--ink-2); }
+  .tag.group { background: #f1ecfd; color: #5b3aa6; }
+  .modal-foot { padding: 14px 22px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #fbfcfe; }
+  .modal-foot .count { font-size: 13.5px; color: var(--ink-2); }
+  .modal-foot .count b { color: var(--test); }
+  .modal-foot .msg { font-size: 12.5px; color: var(--warn); }
+  @media (max-width: 640px) {
+    .br-row { grid-template-columns: 22px 1fr; }
+    .br-row .br-body { grid-column: 2; }
+  }
   .alert.test { background: var(--test-soft); color: #4b2a9a; border: 1px solid var(--test-line); margin: 16px 0 0; }
   .status.test { color: var(--test); background: var(--test-soft); }
   .status.test::before { background: var(--test); }
@@ -340,9 +395,17 @@
                 <code>CorrDocRefId</code> points to records that were never submitted, so they fail business rules.
               </span>
             </label>
-            <div class="test-soon">Business-rule triggers: coming next</div>
           </div>
-          <div class="test-soon hidden" id="testNone">No testing options for new submissions yet. Business-rule triggers are coming next.</div>
+          <div class="br-section" id="brSection">
+            <div class="br-head">
+              <div>
+                <strong>Business-rule triggers</strong>
+                <div class="br-sub" id="brSub">None selected</div>
+              </div>
+              <button type="button" class="btn small test-btn" id="openBr">Choose BR rules</button>
+            </div>
+            <div class="br-chips" id="brChips"></div>
+          </div>
         </div>
 
         <div class="field">
@@ -426,6 +489,36 @@
     </section>
   </div>
 </main>
+
+<div class="modal-backdrop hidden" id="brModal" role="dialog" aria-modal="true" aria-labelledby="brTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <div>
+        <h3 id="brTitle">Business-rule triggers</h3>
+        <p>Tick the rules to break. Each one changes the payload as described and leaves an XML comment next to the tag it changed. You can pick several, but only one rule per <span class="tag group">group</span>.</p>
+      </div>
+      <button type="button" class="icon-btn" id="brClose" aria-label="Close">×</button>
+    </div>
+    <div class="modal-tools">
+      <input class="input" type="search" id="brSearch" placeholder="Search by BR number, code, name…" autocomplete="off">
+      <div class="legend">
+        <span><span class="tag code">Temp 8</span> expected failure</span>
+        <span><span class="tag assumed">Assumed</span> best guess at how to trigger it</span>
+      </div>
+    </div>
+    <div class="modal-list" id="brList"></div>
+    <div class="modal-foot">
+      <div>
+        <div class="count" id="brCount"></div>
+        <div class="msg" id="brMsg"></div>
+      </div>
+      <div style="display:flex; gap:8px">
+        <button type="button" class="btn ghost small" id="brClear">Clear all</button>
+        <button type="button" class="btn small test-btn" id="brDone">Done</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <footer class="site-footer">
   <span>CARF XML v1.4 · Synthetic test data only</span>
@@ -561,7 +654,7 @@
     document.body.classList.toggle("testing", testing);
     $("testPanel").classList.toggle("hidden", !testing);
     $("testOptions").classList.toggle("hidden", mode === "new");
-    $("testNone").classList.toggle("hidden", mode !== "new");
+    renderChips();
     $("sizeInfo").classList.toggle("hidden", mode === "new" || padActive());
     $("sizeHint").textContent = padActive()
       ? MODES[mode].sizeHint.replace(/ The size can't exceed.*$/, " Testing mode: made-up records fill any gap.")
@@ -574,6 +667,119 @@
     applyTesting();
   });
   $("padToSize").addEventListener("change", applyTesting);
+
+  // ---- Business-rule triggers --------------------------------------
+  const RULES = CARF.BR_RULES;
+  const RULE = new Map(RULES.map((r) => [r.id, r]));
+  const GROUP_NAMES = {
+    period: "Reporting period", msgref: "MessageRefId", tin: "TIN", in: "IN", nexus: "Nexus",
+    corr: "CorrDocRefId", doctype: "DocTypeIndic", docref: "DocRefId", rcaspdoc: "RCASP DocTypeIndic", records: "Removes records",
+  };
+  const MODE_LABEL = { new: "New", correction: "Correction", deletion: "Deletion" };
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  let selected = new Set();
+  try { selected = new Set(JSON.parse(localStorage.getItem("carf.brs") || "[]").filter((id) => RULE.has(id))); } catch (_) {}
+  const saveSelected = () => { try { localStorage.setItem("carf.brs", JSON.stringify([...selected])); } catch (_) {} };
+
+  const availability = (r) => {
+    if (r.needsInfo) return "Needs more info before it can be generated";
+    if (!r.modes.includes(mode)) return "Only for: " + r.modes.map((m) => MODE_LABEL[m]).join(", ");
+    return "";
+  };
+  const activeBRs = () => (testing ? RULES.filter((r) => selected.has(r.id) && !availability(r)).map((r) => r.id) : []);
+
+  function renderChips() {
+    const box = $("brChips");
+    box.innerHTML = "";
+    const picked = RULES.filter((r) => selected.has(r.id));
+    for (const r of picked) {
+      const reason = availability(r);
+      const chip = document.createElement("span");
+      chip.className = "br-chip" + (reason ? " off" : "");
+      chip.title = reason ? reason + " (skipped)" : r.area + ": " + r.what;
+      chip.innerHTML = "<b>" + esc(r.id) + "</b>" + esc(r.outcome) + '<button type="button" aria-label="Remove ' + esc(r.id) + '">×</button>';
+      chip.querySelector("button").addEventListener("click", () => { selected.delete(r.id); saveSelected(); renderChips(); });
+      box.appendChild(chip);
+    }
+    const active = picked.filter((r) => !availability(r)).length;
+    const skipped = picked.length - active;
+    $("brSub").textContent = picked.length === 0
+      ? "None selected"
+      : active + " will be applied" + (skipped ? " · " + skipped + " not available for a " + mode + " (skipped)" : "");
+  }
+
+  function renderModal() {
+    const q = $("brSearch").value.trim().toLowerCase();
+    const list = $("brList");
+    list.innerHTML = "";
+    for (const r of RULES) {
+      const hay = [r.id, r.scenario, r.area, r.outcome, r.what, r.how].join(" ").toLowerCase();
+      if (q && !hay.includes(q)) continue;
+      const reason = availability(r);
+      const on = selected.has(r.id);
+      const tags = ['<span class="tag code">' + esc(r.outcome) + "</span>"];
+      if (r.modes.length < 3) tags.push('<span class="tag mode">' + esc(r.modes.map((m) => MODE_LABEL[m]).join(" & ")) + " only</span>");
+      if (r.group) tags.push('<span class="tag group">' + esc(GROUP_NAMES[r.group] || r.group) + "</span>");
+      if (r.assumed) tags.push('<span class="tag assumed">Assumed</span>');
+      if (r.needsInfo) tags.push('<span class="tag info">Needs info</span>');
+
+      const row = document.createElement("label");
+      row.className = "br-row" + (on ? " on" : "") + (reason ? " disabled" : "");
+      if (reason) row.title = reason;
+      row.innerHTML =
+        '<input type="checkbox"' + (on ? " checked" : "") + (reason ? " disabled" : "") + ">" +
+        '<div><div class="br-id">' + esc(r.id) + '</div><div class="br-scn">' + esc(r.scenario) + "</div></div>" +
+        '<div class="br-body">' +
+          '<div class="br-line"><span class="name">' + esc(r.area) + '</span> · <span class="what">' + esc(r.what) + "</span>" +
+          '<span class="tags">' + tags.join("") + "</span></div>" +
+          '<div class="br-how"><b>How:</b> ' + esc(r.how) + "</div>" +
+        "</div>";
+      row.querySelector("input").addEventListener("change", (e) => toggleRule(r, e.target.checked));
+      list.appendChild(row);
+    }
+    if (!list.children.length) list.innerHTML = '<div class="empty"><p>No rules match “' + esc(q) + "”.</p></div>";
+    const n = selected.size;
+    $("brCount").innerHTML = "<b>" + n + "</b> rule" + (n === 1 ? "" : "s") + " selected";
+  }
+
+  function toggleRule(r, on) {
+    $("brMsg").textContent = "";
+    if (on) {
+      if (r.group) {
+        const clash = RULES.filter((o) => o.group === r.group && o.id !== r.id && selected.has(o.id));
+        clash.forEach((o) => selected.delete(o.id));
+        if (clash.length) $("brMsg").textContent = clash.map((o) => o.id).join(", ") + " unticked: it changes the same thing (" + (GROUP_NAMES[r.group] || r.group) + ").";
+      }
+      selected.add(r.id);
+    } else {
+      selected.delete(r.id);
+    }
+    saveSelected();
+    renderModal();
+    renderChips();
+  }
+
+  function openModal() {
+    $("brMsg").textContent = "";
+    $("brSearch").value = "";
+    renderModal();
+    $("brModal").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    $("brSearch").focus();
+  }
+  function closeModal() {
+    $("brModal").classList.add("hidden");
+    document.body.style.overflow = "";
+    renderChips();
+  }
+  $("openBr").addEventListener("click", openModal);
+  $("brClose").addEventListener("click", closeModal);
+  $("brDone").addEventListener("click", closeModal);
+  $("brClear").addEventListener("click", () => { selected.clear(); saveSelected(); renderModal(); renderChips(); });
+  $("brSearch").addEventListener("input", renderModal);
+  $("brModal").addEventListener("click", (e) => { if (e.target === $("brModal")) closeModal(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("brModal").classList.contains("hidden")) closeModal(); });
   $("file").addEventListener("change", (e) => setFile(e.target.files[0]));
   const drop = $("drop");
   ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
@@ -604,6 +810,8 @@
         fileSize: $("size").value,
         verify: $("verify").checked,
         padToSize: padActive(),
+        brs: activeBRs(),
+        lastRef: (() => { try { return localStorage.getItem("carf.lastRef"); } catch (_) { return null; } })(),
         onProgress: (p) => {
           const pct = Math.min(100, Math.round(p * 100));
           bar.classList.remove("indeterminate");
@@ -612,6 +820,7 @@
         },
       });
       if (mode === "new") try { localStorage.setItem("carf.entity", $("entity").value.trim()); } catch (_) {}
+      try { localStorage.setItem("carf.lastRef", result.messageRef); } catch (_) {}
       showResult(result);
     } catch (err) {
       console.error(err);

@@ -20,7 +20,10 @@ A static web page that generates CARF test XML. Everything runs in the browser: 
 Switch on **Testing mode** (top right) to make files that are meant to fail HMRC checks. The setting is remembered between visits.
 
 - **Pad to the target size with made-up records** (Correction / Deletion): once the real records run out, made-up CryptoUsers are added until the file reaches the requested size, so you can get a 25 MB correction from a 1-record file. Each made-up record copies the structure of the first real record (so it should pass schema validation), but its `CorrDocRefId` is `<previous MessageRefId>-TESTPAD########`, which was never submitted, so it fails business rules.
-- Business-rule triggers: coming next.
+- **Business-rule triggers** (all modes): **Choose BR rules** opens a list of BR-001 to BR-048 showing each rule's expected failure code, name, what it does and exactly how the payload is changed. Tick as many as you like; rules that change the same thing (e.g. the reporting-period rules) are grouped so only one per group can be picked. Every change leaves an XML comment next to the tag it changed, e.g. `<!-- BR-014 (BR60001): Amount changed from 1001.00 to 0.00 -->`, plus a summary comment at the top of the file.
+  - Rules marked **Assumed** are a best guess at how to trigger that BR; confirm them against the outcome you get.
+  - BR-015 (controlling person) is not generated yet: it needs an example of an Entity CryptoUser with a ControllingPerson.
+  - BR-036 needs the previous file to be a correction (CARF702). BR-008 in a new submission reuses the last MessageRefId generated in that browser.
 
 Output is pretty-printed (2-space indent). If the site looks out of date, press Ctrl+F5.
 
