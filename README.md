@@ -11,7 +11,11 @@ A static web page that generates CARF test XML. Everything runs in the browser: 
 **File size** accepts blank, `500KB`, `1MB`, `25MB`, `100MB`, etc. (no unit = MB, 1MB = 1,000,000 bytes).
 
 - New: blank = minimum file (1 CryptoUser); otherwise users are added until the size is reached.
-- Correction / Deletion: blank = every CryptoUser in the previous file; otherwise records are added until the size is reached. A correction/deletion can't be bigger than the source has records for; the page tells you when that happens.
+- Correction / Deletion: blank = every CryptoUser in the previous file; otherwise records are added until the size is reached.
+
+> **Correction / deletion size is limited by the previous file.** They can only include records that were in the original submission. A Default new submission has 1 CryptoUser (~3 KB), so a correction made from it is ~3 KB even if you ask for 25 MB. For a 25 MB correction or deletion, start from a new submission of at least 25 MB. The page shows the record count of the uploaded file and warns you before generating.
+
+Output is pretty-printed (2-space indent). If the site looks out of date, press Ctrl+F5.
 
 After generating, **Use as previous file** feeds the result straight into the next step (New → Correction → Deletion).
 
