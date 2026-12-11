@@ -43,6 +43,22 @@
     return hex.slice(0, len).toUpperCase();
   }
 
+  function formatBytes(n) {
+    const trim = (x, dp) => String(parseFloat(x.toFixed(dp)));
+    if (n >= 1e9) return trim(n / 1e9, 2) + " GB";
+    if (n >= 1e6) return trim(n / 1e6, 2) + " MB";
+    if (n >= 1e3) return trim(n / 1e3, 1) + " KB";
+    return n + " B";
+  }
+
+  // Quick count of CryptoUsers records in a file, without a full parse.
+  async function inspectFile(file) {
+    const text = await file.text();
+    const users = (text.match(/<(?:[\w.-]+:)?CryptoUsers[\s>]/g) || []).length;
+    const type = (/<(?:[\w.-]+:)?MessageTypeIndic>\s*([^<\s]+)/.exec(text) || [])[1] || null;
+    return { users, type, bytes: file.size };
+  }
+
   const utcStamp = () => new Date().toISOString().slice(0, 19);
 
   const escText = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -441,8 +457,15 @@
     if (verify) await verifyBlob(blob);
 
     const notes = [];
-    if (target !== null && done === prevUsers.length && target - blob.size > 0) {
-      notes.push("All available records have been used. A larger previous submission is needed to reach the requested size.");
+    if (target !== null && done === prevUsers.length && target - blob.size > 1000) {
+      const what = isCorrection ? "correction" : "deletion";
+      const n = prevUsers.length;
+      notes.push(
+        "You asked for " + formatBytes(target) + ", but the previous file only has " +
+        n.toLocaleString() + " CryptoUser" + (n === 1 ? "" : "s") + ", so this " + what + " is " +
+        formatBytes(blob.size) + ". A " + what + " can only include records that were in the original submission. " +
+        "To get a " + formatBytes(target) + " " + what + ", start from a new submission of at least " + formatBytes(target) + "."
+      );
     }
 
     const verb = isCorrection ? "Corrected" : "Deleted";
@@ -469,6 +492,8 @@
 
   window.CARF = {
     parseSize,
+    formatBytes,
+    inspectFile,
     generateNew,
     generateCorrection: (opts) => generateFromPrevious("correction", opts),
     generateDeletion: (opts) => generateFromPrevious("deletion", opts),

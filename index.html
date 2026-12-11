@@ -293,6 +293,10 @@
             <button type="button" class="chip" data-size="100MB">100MB</button>
           </div>
           <div class="hint" id="sizeHint"></div>
+          <div class="alert warn hidden" id="capacityWarn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></svg>
+            <span id="capacityText"></span>
+          </div>
         </div>
 
         <div class="footer-row">
@@ -406,6 +410,7 @@
     $("fileField").classList.toggle("hidden", m === "new");
     hideError();
     clearResult();
+    checkCapacity();
     history.replaceState(null, "", "#" + m);
   }
   document.querySelectorAll(".mode").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
@@ -428,16 +433,46 @@
     b.addEventListener("click", () => { $("size").value = b.dataset.size; syncSize(); })
   );
   $("size").addEventListener("input", syncSize);
+  $("size").addEventListener("input", checkCapacity);
+  document.querySelectorAll("#chips .chip").forEach((b) => b.addEventListener("click", checkCapacity));
 
   // ---- Remember sending entity ----------------------------------
   try { $("entity").value = localStorage.getItem("carf.entity") || ""; } catch (_) {}
 
   // ---- File picker / drop -----------------------------------------
-  function setFile(f) {
+  let fileInfo = null;
+  async function setFile(f) {
     previousFile = f || null;
+    fileInfo = null;
     $("drop").classList.toggle("has-file", !!f);
     $("dropTitle").textContent = f ? f.name : "Drop XML file here or browse";
-    $("dropSub").textContent = f ? (f.size / 1e6).toFixed(3) + " MB · click to change" : "The CARF701/702 file you want to amend";
+    $("dropSub").textContent = f ? CARF.formatBytes(f.size) + " · counting records…" : "The CARF701/702 file you want to amend";
+    checkCapacity();
+    if (!f) return;
+    const info = await CARF.inspectFile(f);
+    if (previousFile !== f) return; // a different file was chosen meanwhile
+    fileInfo = info;
+    $("dropSub").textContent = CARF.formatBytes(f.size) + " · " + info.users.toLocaleString() +
+      " CryptoUser" + (info.users === 1 ? "" : "s") + (info.type ? " · " + info.type : "") + " · click to change";
+    checkCapacity();
+  }
+
+  // Warn before generating when the previous file is too small for the target.
+  function checkCapacity() {
+    let msg = "";
+    let target = null;
+    try { target = CARF.parseSize($("size").value); } catch (_) {}
+    if (mode !== "new" && fileInfo && target !== null && target > fileInfo.bytes * 1.2) {
+      const what = mode === "correction" ? "correction" : "deletion";
+      const n = fileInfo.users;
+      msg = "This file only has " + n.toLocaleString() + " CryptoUser" + (n === 1 ? "" : "s") +
+        " (" + CARF.formatBytes(fileInfo.bytes) + "), so the " + what + " will be about " +
+        CARF.formatBytes(fileInfo.bytes) + ", not " + CARF.formatBytes(target) + ". " +
+        "A " + what + " can only include records from the original submission. For a " +
+        CARF.formatBytes(target) + " " + what + ", start from a new submission of at least " + CARF.formatBytes(target) + ".";
+    }
+    $("capacityText").textContent = msg;
+    $("capacityWarn").classList.toggle("hidden", !msg);
   }
   $("file").addEventListener("change", (e) => setFile(e.target.files[0]));
   const drop = $("drop");
@@ -496,7 +531,8 @@
     const records = get("CryptoUsers") || get("Corrected CryptoUsers") || get("Deleted CryptoUsers") || "–";
 
     $("statRecords").textContent = records;
-    $("statSize").innerHTML = (r.blob.size / 1e6).toFixed(2) + " <small>MB</small>";
+    const [num, unit] = CARF.formatBytes(r.blob.size).split(" ");
+    $("statSize").innerHTML = num + " <small>" + unit + "</small>";
     $("statType").textContent = get("DocTypeIndic") || "–";
     $("fileName").textContent = r.filename;
 
