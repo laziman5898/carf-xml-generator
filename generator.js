@@ -11,7 +11,8 @@
   const CARF_NS = "urn:oecd:ties:carf:v1";
   const STF_NS = "urn:oecd:ties:carfstf:v5";
   const XSI_NS = "http://www.w3.org/2001/XMLSchema-instance";
-  const XML_DECL = '<?xml version="1.0" encoding="UTF-8"?>\n';
+  const XML_DECL = '<?xml version="1.0" encoding="UTF-8"?>';
+  const INDENT = "  ";
 
   const encoder = new TextEncoder();
   const byteLen = (s) => encoder.encode(s).length;
@@ -46,7 +47,7 @@
 
   const escText = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const escAttr = (s) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;")
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
       .replace(/\t/g, "&#9;").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
 
   function openTag(el) {
@@ -78,6 +79,50 @@
     return out;
   }
   const toXml = (node) => serialize(node, []).join("");
+
+  // Pretty-print a compact XML fragment: one element per line, indented.
+  // Leaf elements stay on one line (<a>text</a>). Whitespace-only text
+  // between elements is dropped. The fragment may be unbalanced (an
+  // opening or closing chunk); `depth` is the level it starts at.
+  // Every line is prefixed with "\n".
+  const TOKEN_RE = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<[^>]+>|[^<]+/g;
+  function prettify(xml, depth) {
+    const t = xml.match(TOKEN_RE) || [];
+    let out = "";
+    let d = depth;
+    const line = (s) => { out += "\n" + INDENT.repeat(d) + s; };
+    for (let i = 0; i < t.length; i++) {
+      const tok = t[i];
+      if (tok[0] !== "<") {
+        if (tok.trim()) out += tok; // stray mixed content: keep as-is
+      } else if (tok[1] === "/") {
+        d--;
+        line(tok);
+      } else if (tok[1] === "!" || tok[1] === "?" || tok.endsWith("/>")) {
+        line(tok);
+      } else if (t[i + 1] && t[i + 1][0] !== "<" && t[i + 2] && t[i + 2][1] === "/") {
+        line(tok + t[i + 1] + t[i + 2]); // <a>text</a>
+        i += 2;
+      } else if (t[i + 1] && t[i + 1][1] === "/") {
+        line(tok + t[i + 1]); // <a></a>
+        i += 1;
+      } else {
+        line(tok);
+        d++;
+      }
+    }
+    return out;
+  }
+
+  // Split a template on @@KEY@@ markers for fast repeated filling.
+  function compileTemplate(str) {
+    return str.split(/@@(\w+)@@/);
+  }
+  function fillTemplate(parts, values) {
+    let s = parts[0];
+    for (let i = 1; i < parts.length; i += 2) s += values[parts[i]] + parts[i + 1];
+    return s;
+  }
 
   function child(parent, ns, local) {
     for (const c of parent.children) if (c.namespaceURI === ns && c.localName === local) return c;
@@ -133,12 +178,11 @@
   // NEW SUBMISSION (CARF701 / OECD1)
   // ------------------------------------------------------------
 
-  function cryptoUserXml(i, ref) {
-    const n6 = pad(i, 6);
+  function cryptoUserXml(n6, n10, ref) {
     return (
       "<carf:CryptoUsers><carf:UserID><carf:Individual>" +
       "<carf:ResCountryCode>GB</carf:ResCountryCode>" +
-      '<carf:TIN issuedBy="GB">TEST' + pad(i, 10) + "</carf:TIN>" +
+      '<carf:TIN issuedBy="GB">TEST' + n10 + "</carf:TIN>" +
       "<carf:Name><carf:FirstName>John</carf:FirstName><carf:LastName>Smith" + n6 + "</carf:LastName></carf:Name>" +
       "<carf:Address><carf:CountryCode>GB</carf:CountryCode><carf:AddressFix><carf:City>Birmingham</carf:City></carf:AddressFix></carf:Address>" +
       "<carf:BirthInfo><carf:BirthDate>1990-01-01</carf:BirthDate></carf:BirthInfo>" +
@@ -162,8 +206,7 @@
     const target = parseSize(fileSize);
     const ref = "GB2026GB-" + entity + "-" + uniqueHex(12);
 
-    const prefix =
-      XML_DECL +
+    const compactPrefix =
       '<carf:CARF_OECD xmlns:carf="' + CARF_NS + '" xmlns:stf="' + STF_NS + '" xmlns:xsi="' + XSI_NS + '" version="a" xsi:schemaLocation="urn:oecd:ties:carf:v1 CARFXML_v1.4.xsd">' +
       "<carf:MessageSpec>" +
       "<carf:SendingEntityIN>" + entity + "</carf:SendingEntityIN>" +
@@ -184,7 +227,9 @@
       "<carf:Nexus>CARF901</carf:Nexus>" +
       "<carf:DocSpec><stf:DocTypeIndic>OECD1</stf:DocTypeIndic><stf:DocRefId>" + ref + "-RCASP000001</stf:DocRefId></carf:DocSpec>" +
       "</carf:RCASP>";
-    const suffix = "</carf:CARFBody></carf:CARF_OECD>";
+    const prefix = XML_DECL + prettify(compactPrefix, 0);
+    const suffix = prettify("</carf:CARFBody></carf:CARF_OECD>", 2) + "\n";
+    const userTemplate = compileTemplate(prettify(cryptoUserXml("@@N6@@", "@@N10@@", ref), 2));
 
     const parts = [prefix];
     let batch = [];
@@ -192,7 +237,8 @@
     let records = 0;
 
     for (let i = 1; ; i++) {
-      const u = cryptoUserXml(i, ref); // ASCII only, so length === bytes
+      // ASCII only, so length === bytes
+      const u = fillTemplate(userTemplate, { N6: pad(i, 6), N10: pad(i, 10) });
       // Always include at least one CryptoUsers record.
       if (target !== null && records >= 1 && size + u.length > target) break;
       batch.push(u);
@@ -354,8 +400,8 @@
     }
     updateDocSpec(rcasp, ref, "RCASP000001", newType);
 
-    const prefix = XML_DECL + openTag(root) + toXml(header) + openTag(prevBody) + toXml(rcasp);
-    const suffix = "</" + prevBody.nodeName + "></" + root.nodeName + ">";
+    const prefix = XML_DECL + prettify(openTag(root) + toXml(header) + openTag(prevBody) + toXml(rcasp), 0);
+    const suffix = prettify("</" + prevBody.nodeName + "></" + root.nodeName + ">", 2) + "\n";
 
     const parts = [prefix];
     let batch = [];
@@ -370,7 +416,7 @@
       }
       updateDocSpec(user, ref, "USER" + pad(index, 8), newType);
 
-      const xml = toXml(user);
+      const xml = prettify(toXml(user), 2);
       const n = byteLen(xml);
       // Never add a partial CryptoUsers record.
       if (target !== null && size + n > target) break;
